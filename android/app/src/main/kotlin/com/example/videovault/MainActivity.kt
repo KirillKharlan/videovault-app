@@ -28,10 +28,12 @@ class MainActivity : FlutterActivity() {
         // BroadcastReceiver ниже обрабатывает оба источника одинаково.
         const val ACTION_PLAY_PAUSE_BROADCAST = "com.videovault.ACTION_PLAY_PAUSE"
         const val ACTION_SKIP_NEXT_BROADCAST = "com.videovault.ACTION_SKIP_NEXT"
+        const val ACTION_SKIP_PREV_BROADCAST = "com.videovault.ACTION_SKIP_PREV"
         const val ACTION_FORWARD_10_BROADCAST = "com.videovault.ACTION_FORWARD_10"
         const val ACTION_STOP_BROADCAST = "com.videovault.ACTION_STOP"
 
         const val REQUEST_CODE_SAVE_FILE = 4201
+        const val REQUEST_CODE_OPEN_FILE = 4202
     }
 
     private val CHANNEL = "com.videovault/pip"
@@ -44,6 +46,9 @@ class MainActivity : FlutterActivity() {
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveSourcePath: String? = null
 
+    // Ожидающий выбор файла через системный SAF-диалог (восстановление из резервной копии).
+    private var pendingOpenResult: MethodChannel.Result? = null
+
     private var shouldAutoEnterPip = false
     private var pipAspectNumerator = 16
     private var pipAspectDenominator = 9
@@ -51,6 +56,8 @@ class MainActivity : FlutterActivity() {
     private var currentIsPlaying = true
     private var currentHasNext = false
     private var currentTitle = "VideoVault"
+    private var currentArtPath: String? = null // обложка для уведомления фонового звука
+    private var currentLabels: ArrayList<String>? = null // подписи уведомления на языке интерфейса
 
     private var receiverRegistered = false
     private val actionReceiver = object : BroadcastReceiver() {
@@ -58,6 +65,7 @@ class MainActivity : FlutterActivity() {
             when (intent?.action) {
                 ACTION_PLAY_PAUSE_BROADCAST -> pipChannel?.invokeMethod("pipAction_playPause", null)
                 ACTION_SKIP_NEXT_BROADCAST -> pipChannel?.invokeMethod("pipAction_skipNext", null)
+                ACTION_SKIP_PREV_BROADCAST -> pipChannel?.invokeMethod("pipAction_skipPrev", null)
                 ACTION_FORWARD_10_BROADCAST -> pipChannel?.invokeMethod("pipAction_forward10", null)
                 ACTION_STOP_BROADCAST -> {
                     pipChannel?.invokeMethod("pipAction_stop", null)
@@ -72,10 +80,23 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // yt-dlp на телефоне (экспериментально): отдельный канал, см. YtDlpBridge.kt
+        val ytdlpChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.videovault/ytdlp")
+        ytdlpChannel.setMethodCallHandler(YtDlpBridge(applicationContext, ytdlpChannel))
+
+        // Foreground-сервис скачивания (прогресс и «Отменить» в уведомлении), см. DownloadServiceBridge.kt
+        val dlChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.videovault/dlservice")
+        dlChannel.setMethodCallHandler(DownloadServiceBridge(applicationContext, dlChannel))
+
+        // Установка скачанного обновления приложения, см. AppUpdater.kt
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.videovault/updater")
+            .setMethodCallHandler(AppUpdater(this))
+
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(ACTION_PLAY_PAUSE_BROADCAST)
                 addAction(ACTION_SKIP_NEXT_BROADCAST)
+                addAction(ACTION_SKIP_PREV_BROADCAST)
                 addAction(ACTION_FORWARD_10_BROADCAST)
                 addAction(ACTION_STOP_BROADCAST)
             }
@@ -142,9 +163,13 @@ class MainActivity : FlutterActivity() {
                 "startBackgroundService" -> {
                     currentTitle = call.argument<String>("title") ?: currentTitle
                     currentIsPlaying = call.argument<Boolean>("isPlaying") ?: true
+                    currentArtPath = call.argument<String>("artPath")
+                    call.argument<List<String>>("labels")?.let { currentLabels = ArrayList(it) }
                     val intent = Intent(this, BackgroundPlaybackService::class.java).apply {
                         putExtra(BackgroundPlaybackService.EXTRA_TITLE, currentTitle)
                         putExtra(BackgroundPlaybackService.EXTRA_IS_PLAYING, currentIsPlaying)
+                        putExtra(BackgroundPlaybackService.EXTRA_ART_PATH, currentArtPath)
+                        putStringArrayListExtra(BackgroundPlaybackService.EXTRA_LABELS, currentLabels)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
@@ -162,9 +187,13 @@ class MainActivity : FlutterActivity() {
                 "updateBackgroundNotification" -> {
                     currentTitle = call.argument<String>("title") ?: currentTitle
                     currentIsPlaying = call.argument<Boolean>("isPlaying") ?: currentIsPlaying
+                    currentArtPath = call.argument<String>("artPath")
+                    call.argument<List<String>>("labels")?.let { currentLabels = ArrayList(it) }
                     val intent = Intent(this, BackgroundPlaybackService::class.java).apply {
                         putExtra(BackgroundPlaybackService.EXTRA_TITLE, currentTitle)
                         putExtra(BackgroundPlaybackService.EXTRA_IS_PLAYING, currentIsPlaying)
+                        putExtra(BackgroundPlaybackService.EXTRA_ART_PATH, currentArtPath)
+                        putStringArrayListExtra(BackgroundPlaybackService.EXTRA_LABELS, currentLabels)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
@@ -172,6 +201,23 @@ class MainActivity : FlutterActivity() {
                         startService(intent)
                     }
                     result.success(null)
+                }
+                "openFileWithPicker" -> {
+                    if (pendingOpenResult != null) {
+                        result.error("BUSY", "Диалог выбора файла уже открыт", null)
+                    } else {
+                        pendingOpenResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        try {
+                            startActivityForResult(intent, REQUEST_CODE_OPEN_FILE)
+                        } catch (e: Exception) {
+                            pendingOpenResult = null
+                            result.error("NO_PICKER", "Не удалось открыть системный диалог: ${e.message}", null)
+                        }
+                    }
                 }
                 "saveFileWithPicker" -> {
                     val sourcePath = call.argument<String>("sourcePath")
@@ -256,6 +302,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Самый ранний и точный сигнал «пользователь сам уходит из приложения»
+        // (Домой / недавние). В отличие от жизненного цикла Flutter не срабатывает
+        // от шторки уведомлений и диалогов. Нужен, чтобы звук в фоне передался
+        // аудиоплееру ДО того, как плагин видео остановит воспроизведение.
+        pipChannel?.invokeMethod("userLeaveHint", null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             if (shouldAutoEnterPip) {
@@ -282,6 +333,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CODE_OPEN_FILE) {
+            handleOpenFileResult(resultCode, data)
+            return
+        }
         if (requestCode != REQUEST_CODE_SAVE_FILE) return
 
         val pendingResult = pendingSaveResult
@@ -314,6 +369,32 @@ class MainActivity : FlutterActivity() {
             pendingResult.success(true)
         } catch (e: Exception) {
             pendingResult.error("WRITE_FAILED", "Не удалось сохранить файл: ${e.message}", null)
+        }
+    }
+
+    /// Выбранный пользователем файл копируем в кэш приложения и возвращаем путь
+    /// (так Flutter читает его обычным File, без работы с content://).
+    private fun handleOpenFileResult(resultCode: Int, data: Intent?) {
+        val pending = pendingOpenResult ?: return
+        pendingOpenResult = null
+        val uri: Uri? = if (resultCode == RESULT_OK) data?.data else null
+        if (uri == null) {
+            pending.success(null) // отмена — не ошибка
+            return
+        }
+        try {
+            val dir = File(cacheDir, "imports").apply { mkdirs() }
+            val target = File(dir, "picked-file")
+            contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output, bufferSize = 1 shl 16) }
+            } ?: throw Exception("Не удалось открыть выбранный файл")
+            if (target.length() > 50L * 1024 * 1024) {
+                target.delete()
+                throw Exception("Файл слишком большой для резервной копии")
+            }
+            pending.success(target.absolutePath)
+        } catch (e: Exception) {
+            pending.error("READ_FAILED", e.message ?: e.toString(), null)
         }
     }
 }

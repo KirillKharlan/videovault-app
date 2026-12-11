@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../i18n/i18n.dart';
 
 /// Шапка режима множественного выбора видео: закрыть, счётчик, "выбрать всё"
 /// и действия (удалить и т.п.). Заменяет обычную шапку экрана, пока идёт выбор.
@@ -21,13 +22,13 @@ class SelectionBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
       child: Row(children: [
-        IconButton(icon: const Icon(Icons.close), tooltip: 'Отменить выбор', onPressed: onClose),
+        IconButton(icon: const Icon(Icons.close), tooltip: tr('Отменить выбор'), onPressed: onClose),
         Expanded(
-          child: Text('Выбрано: $count',
+          child: Text(trf('Выбрано: {0}', [count]),
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         ),
         IconButton(
-            icon: const Icon(Icons.select_all), tooltip: 'Выбрать всё', onPressed: onSelectAll),
+            icon: const Icon(Icons.select_all), tooltip: tr('Выбрать всё'), onPressed: onSelectAll),
         ...actions,
       ]),
     );

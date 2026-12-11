@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/database.dart';
+import '../i18n/i18n.dart';
 
 /// Диалог "В каких альбомах состоит видео": галочки по всем альбомам, можно
 /// отметить сразу несколько. Сохранение приводит набор альбомов видео ровно
@@ -21,11 +22,11 @@ Future<void> showVideoAlbumsDialog(
     context: context,
     builder: (dialogCtx) => StatefulBuilder(
       builder: (ctx, setDialogState) => AlertDialog(
-        title: const Text('Альбомы'),
+        title: Text(tr('Альбомы')),
         content: SizedBox(
           width: double.maxFinite,
           child: albums.isEmpty
-              ? const Text('Альбомов пока нет — создайте альбом на вкладке Albums.')
+              ? Text(tr('Альбомов пока нет — создайте альбом на вкладке Albums.'))
               : ListView(
                   shrinkWrap: true,
                   children: albums.map((a) => CheckboxListTile(
@@ -45,12 +46,12 @@ Future<void> showVideoAlbumsDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           if (albums.isNotEmpty)
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx, true),
-              child: const Text('Сохранить'),
+              child: Text(tr('Сохранить')),
             ),
         ],
       ),

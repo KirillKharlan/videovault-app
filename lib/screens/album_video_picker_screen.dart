@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/database.dart';
 import '../widgets/video_card.dart';
+import '../i18n/i18n.dart';
 
 /// Экран выбора видео для добавления в альбом.
 /// Показывает ВСЕ видео (при добавлении в альбом они остаются в общем списке
@@ -73,7 +74,7 @@ class _AlbumVideoPickerScreenState extends State<AlbumVideoPickerScreen> {
     final purple = Theme.of(context).colorScheme.primary;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Add to "${widget.albumName}"'),
+        title: Text(trf('Add to "{0}"', [widget.albumName])),
         actions: [
           TextButton(
             onPressed: _confirm,
@@ -89,8 +90,8 @@ class _AlbumVideoPickerScreenState extends State<AlbumVideoPickerScreen> {
           padding: const EdgeInsets.all(16),
           child: TextField(
             onChanged: (v) { _search = v; _load(); },
-            decoration: const InputDecoration(
-              hintText: 'Search videos…',
+            decoration: InputDecoration(
+              hintText: tr('Search videos…'),
               prefixIcon: Icon(Icons.search, color: Colors.white38),
               contentPadding: EdgeInsets.symmetric(vertical: 12),
             ),
@@ -100,7 +101,7 @@ class _AlbumVideoPickerScreenState extends State<AlbumVideoPickerScreen> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _videos.isEmpty
-                  ? const Center(child: Text('No videos found',
+                  ? Center(child: Text(tr('No videos found'),
                       style: TextStyle(color: Colors.white54)))
                   : GridView.builder(
                       padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -129,7 +130,7 @@ class _AlbumVideoPickerScreenState extends State<AlbumVideoPickerScreen> {
           ? FloatingActionButton.extended(
               onPressed: _confirm,
               icon: const Icon(Icons.check),
-              label: Text('Add ${_selected.length} video${_selected.length > 1 ? 's' : ''}'),
+              label: Text(trf('Add {0} video{1}', [_selected.length, _selected.length > 1 ? 's' : ''])),
             )
           : null,
     );

@@ -4,6 +4,7 @@ import 'package:gal/gal.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/return_code.dart';
 import 'pip_service.dart';
+import '../i18n/i18n.dart';
 
 /// Экспорт локально скачанных видео: сохранение в системную галерею,
 /// сохранение файла (видео или mp3) в память устройства, и конвертация
@@ -33,7 +34,7 @@ class MediaExportService {
     final code = await session.getReturnCode();
     if (!ReturnCode.isSuccess(code)) {
       final logs = await session.getAllLogsAsString();
-      throw Exception('Конвертация в MP3 не удалась: ${logs ?? "нет логов"}');
+      throw Exception(trf('Конвертация в MP3 не удалась: {0}', [logs ?? tr("нет логов")]));
     }
     return outPath;
   }
@@ -59,7 +60,7 @@ class MediaExportService {
     final code = await session.getReturnCode();
     if (!ReturnCode.isSuccess(code)) {
       final logs = await session.getAllLogsAsString();
-      throw Exception('Обрезка видео не удалась: ${logs ?? "нет логов"}');
+      throw Exception(trf('Обрезка видео не удалась: {0}', [logs ?? tr("нет логов")]));
     }
     return outPath;
   }

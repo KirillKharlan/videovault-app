@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../models/database.dart';
 import '../services/download_manager.dart';
+import '../i18n/i18n.dart';
 
 /// Вкладка "Очередь" — появляется, когда загрузок две и больше. Для каждой
 /// видно состояние и можно выбрать свой альбом (в том числе пока она ещё
@@ -21,17 +22,17 @@ class DownloadQueueScreen extends StatelessWidget {
             return ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text('Очередь загрузки',
+                Text(tr('Очередь загрузки'),
                     style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: purple)),
                 const SizedBox(height: 4),
-                const Text('Качаются по одной, остальные ждут своей очереди.',
+                Text(tr('Качаются по одной, остальные ждут своей очереди.'),
                     style: TextStyle(color: Colors.white38, fontSize: 12)),
                 const SizedBox(height: 20),
                 if (mgr.jobs.isEmpty)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 40),
                     child: Center(
-                        child: Text('Очередь пуста', style: TextStyle(color: Colors.white38))),
+                        child: Text(tr('Очередь пуста'), style: TextStyle(color: Colors.white38))),
                   ),
                 for (final job in List<DownloadJob>.from(mgr.jobs))
                   Padding(
@@ -62,12 +63,12 @@ class _JobCard extends StatelessWidget {
     final choice = await showDialog<_AlbumChoice>(
       context: context,
       builder: (dialogCtx) => SimpleDialog(
-        title: const Text('Альбом для этой загрузки'),
+        title: Text(tr('Альбом для этой загрузки')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(dialogCtx, const _AlbumChoice(null)),
             child: Row(children: [
-              const Expanded(child: Text('Без альбома')),
+              Expanded(child: Text(tr('Без альбома'))),
               if (job.albumId == null) const Icon(Icons.check, size: 18),
             ]),
           ),
@@ -117,13 +118,15 @@ class _JobCard extends StatelessWidget {
               _status(purple),
             ]),
           ),
-          if (!job.isActive)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Убрать из очереди',
-              icon: const Icon(Icons.close, size: 18, color: Colors.white54),
-              onPressed: () => DownloadManager.instance.remove(job),
-            ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: job.isActive ? tr('Отменить загрузку') : tr('Убрать из очереди'),
+            icon: Icon(job.isActive ? Icons.stop_circle_outlined : Icons.close,
+                size: 18, color: job.isActive ? Colors.redAccent : Colors.white54),
+            onPressed: () => job.isActive
+                ? DownloadManager.instance.cancelActive()
+                : DownloadManager.instance.remove(job),
+          ),
         ]),
         const SizedBox(height: 8),
         InkWell(
@@ -135,7 +138,7 @@ class _JobCard extends StatelessWidget {
               Icon(Icons.folder_outlined, size: 18, color: purple),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(job.albumName ?? 'Без альбома',
+                child: Text(job.albumName ?? tr('Без альбома'),
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white70, fontSize: 13)),
               ),
@@ -155,7 +158,7 @@ class _JobCard extends StatelessWidget {
   Widget _status(Color purple) {
     switch (job.status) {
       case DownloadJobStatus.queued:
-        return const Text('В очереди', style: TextStyle(color: Colors.white38, fontSize: 12));
+        return Text(tr('В очереди'), style: TextStyle(color: Colors.white38, fontSize: 12));
       case DownloadJobStatus.downloading:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           LinearProgressIndicator(
@@ -170,7 +173,7 @@ class _JobCard extends StatelessWidget {
         ]);
       case DownloadJobStatus.error:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(job.error ?? 'Ошибка',
+          Text(job.error ?? tr('Ошибка'),
               maxLines: 3, overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
           TextButton(
@@ -178,7 +181,7 @@ class _JobCard extends StatelessWidget {
                 padding: EdgeInsets.zero, minimumSize: const Size(0, 28),
                 alignment: Alignment.centerLeft),
             onPressed: () => DownloadManager.instance.retry(job),
-            child: const Text('Повторить'),
+            child: Text(tr('Повторить')),
           ),
         ]);
     }

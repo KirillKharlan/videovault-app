@@ -11,6 +11,7 @@ import '../widgets/video_actions_sheet.dart';
 import '../widgets/video_albums_dialog.dart';
 import '../services/playback_manager.dart';
 import '../widgets/safe_bottom_sheet.dart';
+import '../i18n/i18n.dart';
 
 class PlayerScreen extends StatefulWidget {
   final Video video;
@@ -33,7 +34,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _mgr = PlaybackManager.instance;
 
   bool _showVolumeSlider = false;
-  double _volume = 1.0;
+  double get _volume => _mgr.volume;
   bool _pipSupported = false;
   bool _isInPip = false;
 
@@ -60,7 +61,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _startPlayback() async {
     await _mgr.loadAndPlay(widget.video, playlist: widget.playlist, index: widget.initialIndex);
-    _mgr.controller?.setVolume(_volume);
     await _loadRanges();
   }
 
@@ -120,18 +120,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final result = await showDialog<String>(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: const Text('Продолжить просмотр?'),
-          content: Text('У этого видео есть и сохранённая позиция '
-              '(${_fmt(choice.position)}), и диапазон повтора '
-              '(${choice.range.rangeLabel}). Что использовать?'),
+          title: Text(tr('Продолжить просмотр?')),
+          content: Text(trf('У этого видео есть и сохранённая позиция ({0}), и диапазон повтора ({1}). Что использовать?', [_fmt(choice.position), choice.range.rangeLabel])),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx, 'range'),
-              child: const Text('Диапазон'),
+              child: Text(tr('Диапазон')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx, 'position'),
-              child: const Text('С места остановки'),
+              child: Text(tr('С места остановки')),
             ),
           ],
         ),
@@ -161,17 +159,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         builder: (ctx, setSheetState) => Padding(
           padding: const EdgeInsets.all(20),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Диапазоны повтора', style: TextStyle(
+            Text(tr('Диапазоны повтора'), style: TextStyle(
                 fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
             const SizedBox(height: 4),
-            const Text('Сохранённые отрезки этого видео. Один можно сделать "по умолчанию" — он будет включаться автоматически при каждом запуске этого видео.',
+            Text(tr('Сохранённые отрезки этого видео. Один можно сделать "по умолчанию" — он будет включаться автоматически при каждом запуске этого видео.'),
                 style: TextStyle(fontSize: 12, color: Colors.white54)),
             const SizedBox(height: 16),
 
             if (_savedRanges.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('Пока нет сохранённых диапазонов', style: TextStyle(color: Colors.white38)),
+                child: Text(tr('Пока нет сохранённых диапазонов'), style: TextStyle(color: Colors.white38)),
               ),
 
             ..._savedRanges.map((r) => Container(
@@ -196,7 +194,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ])),
                 IconButton(
                   icon: const Icon(Icons.play_circle_outline, size: 20, color: Colors.white70),
-                  tooltip: 'Применить сейчас',
+                  tooltip: tr('Применить сейчас'),
                   onPressed: () async {
                     await _mgr.applyRange(r);
                     if (mounted) Navigator.pop(ctx);
@@ -205,7 +203,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 IconButton(
                   icon: Icon(r.isDefault ? Icons.star : Icons.star_border, size: 20,
                       color: r.isDefault ? const Color(0xFF7C5CFC) : Colors.white70),
-                  tooltip: 'Сделать по умолчанию',
+                  tooltip: tr('Сделать по умолчанию'),
                   onPressed: () async {
                     await _db.setDefaultRange(r.videoId, r.isDefault ? null : r.id);
                     await _loadRanges();
@@ -230,14 +228,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _openCreateRangeSheet();
               },
               icon: const Icon(Icons.add),
-              label: const Text('Создать новый диапазон'),
+              label: Text(tr('Создать новый диапазон')),
             ),
             if (_mgr.isLoopActive) ...[
               const SizedBox(height: 8),
               TextButton.icon(
                 onPressed: () { _mgr.clearRange(); Navigator.pop(ctx); },
                 icon: const Icon(Icons.close, size: 16),
-                label: const Text('Выключить повтор'),
+                label: Text(tr('Выключить повтор')),
                 style: TextButton.styleFrom(foregroundColor: Colors.white54),
               ),
             ],
@@ -254,7 +252,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     double start = 0;
     double end = dur.inMilliseconds.toDouble();
     String behavior = 'loop';
-    final labelCtrl = TextEditingController(text: 'Диапазон ${_savedRanges.length + 1}');
+    final labelCtrl = TextEditingController(text: trf('Диапазон {0}', [_savedRanges.length + 1]));
     bool setAsDefault = _savedRanges.isEmpty;
 
     showSafeModalBottomSheet(
@@ -267,13 +265,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
             bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
           ),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Новый диапазон', style: TextStyle(
+            Text(tr('Новый диапазон'), style: TextStyle(
                 fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
             const SizedBox(height: 16),
             TextField(
               controller: labelCtrl,
               style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(labelText: 'Название'),
+              decoration: InputDecoration(labelText: tr('Название')),
             ),
             const SizedBox(height: 16),
             Text('${_fmt(Duration(milliseconds: start.round()))} — ${_fmt(Duration(milliseconds: end.round()))}',
@@ -292,17 +290,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text('По окончании диапазона:', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            Text(tr('По окончании диапазона:'), style: TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 6),
             Row(children: [
               Expanded(child: ChoiceChip(
-                label: const Text('Зациклить'),
+                label: Text(tr('Зациклить')),
                 selected: behavior == 'loop',
                 onSelected: (_) => setSheetState(() => behavior = 'loop'),
               )),
               const SizedBox(width: 8),
               Expanded(child: ChoiceChip(
-                label: const Text('Следующее видео'),
+                label: Text(tr('Следующее видео')),
                 selected: behavior == 'next',
                 onSelected: (_) => setSheetState(() => behavior = 'next'),
               )),
@@ -314,7 +312,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 activeColor: const Color(0xFF7C5CFC),
                 onChanged: (v) => setSheetState(() => setAsDefault = v ?? false),
               ),
-              const Expanded(child: Text('Включать автоматически при открытии этого видео',
+              Expanded(child: Text(tr('Включать автоматически при открытии этого видео'),
                   style: TextStyle(color: Colors.white70, fontSize: 12))),
             ]),
             const SizedBox(height: 12),
@@ -324,7 +322,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 if (videoId == null) return;
                 final range = RepeatRange(
                   videoId: videoId,
-                  label: labelCtrl.text.trim().isEmpty ? 'Без названия' : labelCtrl.text.trim(),
+                  label: labelCtrl.text.trim().isEmpty ? tr('Без названия') : labelCtrl.text.trim(),
                   startMs: start.round(),
                   endMs: end.round(),
                   isDefault: setAsDefault,
@@ -335,7 +333,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 await _mgr.applyRange(range.copyWith());
                 if (mounted) Navigator.pop(ctx);
               },
-              child: const Text('Сохранить'),
+              child: Text(tr('Сохранить')),
             ),
           ]),
         ),
@@ -380,7 +378,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final b = start < pos ? pos : start;
     final error = await _mgr.addSkip(a, b);
     _mgr.cancelMarkingSkip();
-    _showSnack(error ?? 'Пропуск ${_fmt(a)} — ${_fmt(b)} добавлен', isError: error != null);
+    _showSnack(error ?? trf('Пропуск {0} — {1} добавлен', [_fmt(a), _fmt(b)]), isError: error != null);
   }
 
   void _showSkipsSheet() {
@@ -389,34 +387,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
       builder: (sheetCtx) => ListenableBuilder(
         listenable: _mgr,
         builder: (ctx, _) => Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text('Пропуски', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            child: Text(tr('Пропуски'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
-              'Участки, которые плеер проматывает сам — например, рекламу или '
-              'заставку. Работают и с диапазоном повтора, и без него.',
+              tr('Участки, которые плеер проматывает сам — например, рекламу или '
+              'заставку. Работают и с диапазоном повтора, и без него.'),
               style: TextStyle(color: Colors.white54, fontSize: 12),
             ),
           ),
           SwitchListTile(
-            title: const Text('Пропускать автоматически'),
-            subtitle: const Text('Можно выключить на время, не удаляя пропуски',
+            title: Text(tr('Пропускать автоматически')),
+            subtitle: Text(tr('Можно выключить на время, не удаляя пропуски'),
                 style: TextStyle(fontSize: 11)),
             value: _mgr.skipsEnabled,
             onChanged: _mgr.setSkipsEnabled,
           ),
           if (_mgr.skips.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
-              child: Text('Пропусков пока нет', style: TextStyle(color: Colors.white38)),
+              child: Text(tr('Пропусков пока нет'), style: TextStyle(color: Colors.white38)),
             ),
           ..._mgr.skips.map((s) => ListTile(
                 leading: const Icon(Icons.skip_next),
                 title: Text('${_fmt(s.start)} — ${_fmt(s.end)}'),
-                subtitle: Text('${s.length.inSeconds} с', style: const TextStyle(fontSize: 11)),
+                subtitle: Text(trf('{0} с', [s.length.inSeconds]), style: const TextStyle(fontSize: 11)),
                 onTap: () {
                   // Показать место: перематываем чуть ДО пропуска, не внутрь него.
                   final back = s.start - const Duration(seconds: 3);
@@ -431,8 +429,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           const Divider(height: 1, color: Color(0xFF2A2A38)),
           ListTile(
             leading: const Icon(Icons.add_circle_outline),
-            title: const Text('Отметить пропуск на видео'),
-            subtitle: const Text('Начало — текущая позиция, потом найдите конец',
+            title: Text(tr('Отметить пропуск на видео')),
+            subtitle: Text(tr('Начало — текущая позиция, потом найдите конец'),
                 style: TextStyle(fontSize: 11)),
             onTap: () {
               Navigator.pop(sheetCtx);
@@ -441,7 +439,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.edit_outlined),
-            title: const Text('Ввести время вручную'),
+            title: Text(tr('Ввести время вручную')),
             onTap: () {
               Navigator.pop(sheetCtx);
               _showManualSkipDialog();
@@ -458,24 +456,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Новый пропуск'),
+        title: Text(tr('Новый пропуск')),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
             controller: startCtrl,
             autofocus: true,
             keyboardType: TextInputType.datetime,
-            decoration: const InputDecoration(labelText: 'Начало (м:сс)', hintText: '1:30'),
+            decoration: InputDecoration(labelText: tr('Начало (м:сс)'), hintText: '1:30'),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: endCtrl,
             keyboardType: TextInputType.datetime,
-            decoration: const InputDecoration(labelText: 'Конец (м:сс)', hintText: '2:05'),
+            decoration: InputDecoration(labelText: tr('Конец (м:сс)'), hintText: '2:05'),
           ),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(dialogCtx, true), child: const Text('Добавить')),
+          TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: Text(tr('Отмена'))),
+          TextButton(onPressed: () => Navigator.pop(dialogCtx, true), child: Text(tr('Добавить'))),
         ],
       ),
     );
@@ -483,11 +481,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final start = _parseTime(startCtrl.text);
     final end = _parseTime(endCtrl.text);
     if (start == null || end == null) {
-      _showSnack('Не удалось разобрать время — формат м:сс, например 1:30', isError: true);
+      _showSnack(tr('Не удалось разобрать время — формат м:сс, например 1:30'), isError: true);
       return;
     }
     final error = await _mgr.addSkip(start, end);
-    _showSnack(error ?? 'Пропуск ${_fmt(start)} — ${_fmt(end)} добавлен', isError: error != null);
+    _showSnack(error ?? trf('Пропуск {0} — {1} добавлен', [_fmt(start), _fmt(end)]), isError: error != null);
   }
 
   void _showSleepTimerPicker() {
@@ -495,11 +493,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     showSafeModalBottomSheet(
       context: context,
       builder: (sheetCtx) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(padding: EdgeInsets.all(16),
-            child: Text('Таймер сна', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+        Padding(padding: EdgeInsets.all(16),
+            child: Text(tr('Таймер сна'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
         ...presets.map((mins) => ListTile(
               leading: const Icon(Icons.bedtime_outlined),
-              title: Text('$mins минут'),
+              title: Text(trf('{0} минут', [mins])),
               onTap: () {
                 _mgr.setSleepTimer(Duration(minutes: mins));
                 Navigator.pop(sheetCtx);
@@ -508,7 +506,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (_mgr.sleepTimerRemaining != null)
           ListTile(
             leading: const Icon(Icons.close, color: Colors.redAccent),
-            title: const Text('Отключить таймер', style: TextStyle(color: Colors.redAccent)),
+            title: Text(tr('Отключить таймер'), style: TextStyle(color: Colors.redAccent)),
             onTap: () {
               _mgr.cancelSleepTimer();
               Navigator.pop(sheetCtx);
@@ -534,24 +532,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     showSafeModalBottomSheet(
       context: context,
       builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(padding: EdgeInsets.all(16),
-            child: Text('Экспортировать', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+        Padding(padding: EdgeInsets.all(16),
+            child: Text(tr('Экспортировать'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
         ListTile(
           leading: const Icon(Icons.photo_library_outlined),
-          title: const Text('Видео (MP4) в галерею'),
+          title: Text(tr('Видео (MP4) в галерею')),
           onTap: () { Navigator.pop(context); _exportVideo(toGallery: true); },
         ),
         ListTile(
           leading: const Icon(Icons.folder_outlined),
-          title: const Text('Видео (MP4) на устройство'),
-          subtitle: const Text('Откроется системный диалог "Сохранить как"',
+          title: Text(tr('Видео (MP4) на устройство')),
+          subtitle: Text(tr('Откроется системный диалог "Сохранить как"'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _exportVideo(toGallery: false); },
         ),
         ListTile(
           leading: const Icon(Icons.music_note_outlined),
-          title: const Text('Конвертировать в MP3'),
-          subtitle: const Text('Извлечёт звук и сохранит на устройство',
+          title: Text(tr('Конвертировать в MP3')),
+          subtitle: Text(tr('Извлечёт звук и сохранит на устройство'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _exportAudio(); },
         ),
@@ -566,7 +564,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final range = await _pickExportRange(video);
     if (range == 'cancelled') return; // диалог выбора отменили
 
-    _showExportProgress(range == null ? 'Сохраняем видео…' : 'Обрезаем и сохраняем видео…');
+    _showExportProgress(range == null ? tr('Сохраняем видео…') : tr('Обрезаем и сохраняем видео…'));
     try {
       String sourcePath = video.filePath;
       String fileName = video.filePath.split(Platform.pathSeparator).last;
@@ -579,15 +577,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (toGallery) {
         await MediaExportService.instance.saveVideoToGallery(sourcePath);
         _closeExportProgress();
-        _showSnack('Видео сохранено в галерею');
+        _showSnack(tr('Видео сохранено в галерею'));
       } else {
         final saved = await MediaExportService.instance.saveToDevice(sourcePath, fileName: fileName);
         _closeExportProgress();
-        _showSnack(saved ? 'Видео сохранено на устройство' : 'Сохранение отменено');
+        _showSnack(saved ? tr('Видео сохранено на устройство') : tr('Сохранение отменено'));
       }
     } catch (e) {
       _closeExportProgress();
-      _showSnack('Не удалось экспортировать: $e', isError: true);
+      _showSnack(trf('Не удалось экспортировать: {0}', [e]), isError: true);
     }
   }
 
@@ -598,7 +596,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final range = await _pickExportRange(video);
     if (range == 'cancelled') return; // диалог выбора отменили
 
-    _showExportProgress('Конвертируем в MP3…');
+    _showExportProgress(tr('Конвертируем в MP3…'));
     try {
       final start = range is RepeatRange ? range.start : null;
       final end = range is RepeatRange ? range.end : null;
@@ -607,10 +605,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final name = mp3Path.split(Platform.pathSeparator).last;
       final saved = await MediaExportService.instance.saveToDevice(mp3Path, fileName: name);
       _closeExportProgress();
-      _showSnack(saved ? 'MP3 сохранён на устройство' : 'Сохранение отменено');
+      _showSnack(saved ? tr('MP3 сохранён на устройство') : tr('Сохранение отменено'));
     } catch (e) {
       _closeExportProgress();
-      _showSnack('Не удалось сконвертировать: $e', isError: true);
+      _showSnack(trf('Не удалось сконвертировать: {0}', [e]), isError: true);
     }
   }
 
@@ -631,21 +629,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final choice = await showDialog<Object>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Что сохранить?'),
-        content: Text('У этого видео есть сохранённый диапазон '
-            '(${range.rangeLabel}) — например, чтобы пропустить заставку.'),
+        title: Text(tr('Что сохранить?')),
+        content: Text(trf('У этого видео есть сохранённый диапазон ({0}) — например, чтобы пропустить заставку.', [range.rangeLabel])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, 'cancelled'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, 'full'),
-            child: const Text('Целиком'),
+            child: Text(tr('Целиком')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, range),
-            child: const Text('Только диапазон'),
+            child: Text(tr('Только диапазон')),
           ),
         ],
       ),
@@ -687,6 +684,61 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ));
   }
 
+  /// Главы видео: тап — перейти, значок справа — повторять главу по кругу
+  /// или сохранить её как диапазон повтора.
+  void _showChaptersSheet() {
+    final video = _mgr.currentVideo;
+    final chapters = video?.chapterList ?? const <VideoChapter>[];
+    if (video == null || chapters.isEmpty) return;
+    String stamp(double seconds) => _fmt(Duration(seconds: seconds.round()));
+    showSafeModalBottomSheet(
+      context: context,
+      builder: (sheetCtx) => Column(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: EdgeInsets.all(16),
+          child: Text(tr('Главы'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        ),
+        for (final c in chapters)
+          ListTile(
+            title: Text(c.title.isEmpty ? tr('Без названия') : c.title,
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${stamp(c.start)} — ${stamp(c.end)}',
+                style: const TextStyle(fontSize: 11)),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              _mgr.seekTo(Duration(milliseconds: (c.start * 1000).round()));
+            },
+            trailing: PopupMenuButton<String>(
+              icon: const Icon(Icons.repeat),
+              tooltip: tr('Повтор главы'),
+              onSelected: (action) async {
+                final start = Duration(milliseconds: (c.start * 1000).round());
+                final end = Duration(milliseconds: (c.end * 1000).round());
+                if (action == 'loop') {
+                  _mgr.setAdhocRange(start, end);
+                  await _mgr.seekTo(start);
+                  if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                } else if (action == 'save' && video.id != null) {
+                  await AppDatabase().createRange(RepeatRange(
+                    videoId: video.id!,
+                    label: c.title.isEmpty ? tr('Глава') : c.title,
+                    startMs: start.inMilliseconds,
+                    endMs: end.inMilliseconds,
+                  ));
+                  await _loadRanges();
+                  _showSnack(trf('Диапазон «{0}» сохранён', [c.title]));
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'loop', child: Text(tr('Повторять эту главу'))),
+                PopupMenuItem(value: 'save', child: Text(tr('Сохранить как диапазон'))),
+              ],
+            ),
+          ),
+      ]),
+    );
+  }
+
   void _showOptions() {
     showSafeModalBottomSheet(
       context: context,
@@ -697,22 +749,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (_pipSupported)
           ListTile(
             leading: const Icon(Icons.system_update_alt),
-            title: const Text('Системный Picture-in-Picture'),
+            title: Text(tr('Системный Picture-in-Picture')),
             onTap: () { Navigator.pop(context); _enterPipManually(); },
           ),
         ListTile(
           leading: const Icon(Icons.headphones),
-          title: const Text('Свернуть, звук в фоне'),
-          subtitle: const Text('Работает даже при полном закрытии приложения',
+          title: Text(tr('Свернуть, звук в фоне')),
+          subtitle: Text(tr('Работает даже при полном закрытии приложения'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _enableBackgroundAudio(); },
         ),
+        if ((_mgr.currentVideo?.chapterList ?? const <VideoChapter>[]).isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.bookmarks_outlined),
+            title: Text(trf('Главы: {0}', [_mgr.currentVideo!.chapterList.length])),
+            subtitle: Text(tr('Перейти к главе или повторять её'),
+                style: TextStyle(fontSize: 11)),
+            onTap: () { Navigator.pop(context); _showChaptersSheet(); },
+          ),
         ListTile(
           leading: const Icon(Icons.content_cut),
           title: Text(_mgr.skips.isEmpty
-              ? 'Пропуски (реклама)'
-              : 'Пропуски: ${_mgr.skips.length}'),
-          subtitle: const Text('Участки, которые плеер проматывает сам',
+              ? tr('Пропуски (реклама)')
+              : trf('Пропуски: {0}', [_mgr.skips.length])),
+          subtitle: Text(tr('Участки, которые плеер проматывает сам'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _showSkipsSheet(); },
         ),
@@ -720,44 +780,45 @@ class _PlayerScreenState extends State<PlayerScreen> {
           leading: Icon(_mgr.sleepTimerRemaining != null
               ? Icons.bedtime : Icons.bedtime_outlined),
           title: Text(_mgr.sleepTimerRemaining != null
-              ? 'Таймер сна: ${_fmt(_mgr.sleepTimerRemaining!)}'
-              : 'Таймер сна'),
-          subtitle: const Text('Поставит на паузу по истечении времени',
+              ? trf('Таймер сна: {0}', [_fmt(_mgr.sleepTimerRemaining!)])
+              : tr('Таймер сна')),
+          subtitle: Text(tr('Поставит на паузу по истечении времени'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _showSleepTimerPicker(); },
         ),
         ListTile(
           leading: const Icon(Icons.folder_outlined),
-          title: const Text('Альбомы'),
-          subtitle: const Text('Можно выбрать несколько', style: TextStyle(fontSize: 11)),
+          title: Text(tr('Альбомы')),
+          subtitle: Text(tr('Можно выбрать несколько'), style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _moveToAlbum(); },
         ),
         ListTile(
           leading: const Icon(Icons.edit_outlined),
-          title: const Text('Переименовать / обложка'),
+          title: Text(tr('Переименовать / обложка')),
           onTap: () {
             Navigator.pop(context);
             final video = _mgr.currentVideo;
             if (video != null) {
-              showVideoActionsSheet(context, video, onChanged: () => setState(() {}));
+              showVideoActionsSheet(context, video,
+                  onChanged: () => setState(() {}), allowDelete: false);
             }
           },
         ),
         ListTile(
           leading: const Icon(Icons.download_outlined),
-          title: const Text('Экспортировать'),
-          subtitle: const Text('В галерею, на устройство, или в MP3',
+          title: Text(tr('Экспортировать')),
+          subtitle: Text(tr('В галерею, на устройство, или в MP3'),
               style: TextStyle(fontSize: 11)),
           onTap: () { Navigator.pop(context); _showExportOptions(); },
         ),
         ListTile(
           leading: const Icon(Icons.info_outline),
-          title: const Text('Video info'),
+          title: Text(tr('Video info')),
           onTap: () { Navigator.pop(context); _showInfo(); },
         ),
         ListTile(
           leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
-          title: const Text('Delete video', style: TextStyle(color: Colors.redAccent)),
+          title: Text(tr('Delete video'), style: TextStyle(color: Colors.redAccent)),
           onTap: () { Navigator.pop(context); _deleteVideo(); },
         ),
       ]),
@@ -775,7 +836,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (v == null) return;
     showDialog(context: context, builder: (_) => AlertDialog(
       backgroundColor: const Color(0xFF16161E),
-      title: const Text('Video info'),
+      title: Text(tr('Video info')),
       content: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -803,10 +864,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (video == null) return;
     showDialog(context: context, builder: (_) => AlertDialog(
       backgroundColor: const Color(0xFF16161E),
-      title: const Text('Delete video?'),
-      content: const Text('This will permanently delete the file.'),
+      title: Text(tr('Delete video?')),
+      content: Text(tr('This will permanently delete the file.')),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
         TextButton(
           onPressed: () async {
             Navigator.pop(context);
@@ -816,7 +877,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             await _mgr.close();
             if (mounted) Navigator.pop(context);
           },
-          child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          child: Text(tr('Delete'), style: TextStyle(color: Colors.redAccent)),
         ),
       ],
     ));
@@ -908,18 +969,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 style: const TextStyle(color: Colors.white, fontSize: 14))),
             IconButton(
               icon: Icon(_volumeIcon()), color: Colors.white,
-              tooltip: 'Volume',
+              tooltip: tr('Volume'),
               onPressed: () => setState(() => _showVolumeSlider = !_showVolumeSlider),
             ),
             IconButton(
               icon: Icon(Icons.repeat, color: _mgr.isLoopActive ? const Color(0xFF7C5CFC) : Colors.white),
-              tooltip: 'Repeat ranges',
+              tooltip: tr('Repeat ranges'),
               onPressed: _openRangeManagerSheet,
             ),
             IconButton(
               icon: const Icon(Icons.picture_in_picture_alt),
               color: Colors.white,
-              tooltip: 'Свернуть в мини-окно (внутри приложения)',
+              tooltip: tr('Свернуть в мини-окно (внутри приложения)'),
               onPressed: _minimizeInApp,
             ),
             IconButton(icon: const Icon(Icons.more_vert), color: Colors.white,
@@ -937,13 +998,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Text(
                     _mgr.activeRange != null
                         ? '${_mgr.activeRange!.label}: ${_mgr.activeRange!.rangeLabel}'
-                        : 'Повтор: ${_fmt(_mgr.effectiveStart)} — ${_fmt(_mgr.effectiveEnd)}',
+                        : trf('Повтор: {0} — {1}', [_fmt(_mgr.effectiveStart), _fmt(_mgr.effectiveEnd)]),
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ),
                 TextButton(
                   onPressed: _openRangeManagerSheet,
-                  child: const Text('Диапазоны', style: TextStyle(fontSize: 12)),
+                  child: Text(tr('Диапазоны'), style: TextStyle(fontSize: 12)),
                 ),
               ]),
             ),
@@ -962,12 +1023,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 const Icon(Icons.content_cut, size: 16, color: Color(0xFF7C5CFC)),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('Пропуск с ${_fmt(_mgr.pendingSkipStart!)} — найдите конец',
+                  child: Text(trf('Пропуск с {0} — найдите конец', [_fmt(_mgr.pendingSkipStart!)]),
                       style: const TextStyle(color: Colors.white70, fontSize: 12)),
                 ),
                 TextButton(
                   onPressed: _finishMarkingSkip,
-                  child: const Text('Конец здесь', style: TextStyle(fontSize: 12)),
+                  child: Text(tr('Конец здесь'), style: TextStyle(fontSize: 12)),
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
@@ -989,8 +1050,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   const SizedBox(width: 6),
                   Text(
                     _mgr.skipsEnabled
-                        ? 'Пропусков: ${_mgr.skips.length}'
-                        : 'Пропуски выключены (${_mgr.skips.length})',
+                        ? trf('Пропусков: {0}', [_mgr.skips.length])
+                        : trf('Пропуски выключены ({0})', [_mgr.skips.length]),
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ]),
@@ -1008,7 +1069,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Row(children: [
                   const Icon(Icons.bedtime, size: 14, color: Color(0xFF7C5CFC)),
                   const SizedBox(width: 6),
-                  Text('Таймер сна: ${_fmt(_mgr.sleepTimerRemaining!)}',
+                  Text(trf('Таймер сна: {0}', [_fmt(_mgr.sleepTimerRemaining!)]),
                       style: const TextStyle(color: Colors.white54, fontSize: 12)),
                 ]),
               ),
@@ -1032,8 +1093,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Slider(
                       value: _volume, min: 0, max: 1,
                       onChanged: (v) {
-                        setState(() => _volume = v);
-                        _mgr.controller?.setVolume(v);
+                        setState(() => _mgr.setVolume(v));
                       },
                     ),
                   ),
@@ -1045,10 +1105,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
           // Player
           Expanded(child: _mgr.hasError
-            ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.error_outline, size: 64, color: Colors.white38),
                 SizedBox(height: 16),
-                Text('Video file not found', style: TextStyle(color: Colors.white54)),
+                Text(tr('Video file not found'), style: TextStyle(color: Colors.white54)),
               ]))
             : (_mgr.chewieController == null || _mgr.isLoading || _mgr.controller == null)
               ? const Center(child: CircularProgressIndicator())
@@ -1061,7 +1121,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Row(children: [
                 Expanded(
                   child: Text(
-                    'Далее: ${_mgr.playlist![_mgr.currentIndex + 1].title}',
+                    trf('Далее: {0}', [_mgr.playlist![_mgr.currentIndex + 1].title]),
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white38, fontSize: 12),
                   ),
@@ -1069,7 +1129,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 IconButton(
                   icon: const Icon(Icons.skip_next, color: Colors.white70),
                   onPressed: _mgr.playNext,
-                  tooltip: 'Следующее видео',
+                  tooltip: tr('Следующее видео'),
                 ),
               ]),
             ),
