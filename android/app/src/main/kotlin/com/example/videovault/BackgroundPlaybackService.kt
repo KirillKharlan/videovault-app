@@ -40,13 +40,19 @@ class BackgroundPlaybackService : Service() {
         const val EXTRA_ART_PATH = "artPath"
         // [подзаголовок, предыдущее, играть, пауза, следующее, стоп] на языке интерфейса
         const val EXTRA_LABELS = "labels"
+        // Позиция/длительность/скорость — из них система рисует ползунок и время
+        // в уведомлении (на Android 13+ — в блоке медиа-управления).
+        const val EXTRA_POSITION_MS = "positionMs"
+        const val EXTRA_DURATION_MS = "durationMs"
+        const val EXTRA_SPEED = "speed"
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var session: MediaSessionCompat? = null
 
-    @Volatile
-    private var isPlayingState = true
+    private var positionMs = 0L
+    private var durationMs = 0L
+    private var speed = 1f
 
     private var labels: List<String> = listOf(
         "VideoVault — играет в фоне", "Previous", "Play", "Pause", "Next", "Stop"
@@ -57,11 +63,18 @@ class BackgroundPlaybackService : Service() {
     private var artBitmap: Bitmap? = null
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {
-        // Для Flutter «пауза/плей» — один переключатель, поэтому сверяемся с
-        // текущим состоянием: «пауза» на уже поставленном на паузу видео не должна
-        // его запускать.
-        override fun onPlay() { if (!isPlayingState) send(MainActivity.ACTION_PLAY_PAUSE_BROADCAST) }
-        override fun onPause() { if (isPlayingState) send(MainActivity.ACTION_PLAY_PAUSE_BROADCAST) }
+        // Явные «играть» и «пауза», а не переключатель: если значок в уведомлении
+        // на мгновение отстал от плеера (например, при автопереходе к следующему
+        // видео), нажатие не должно перевернуть состояние наоборот.
+        override fun onPlay() = send(MainActivity.ACTION_PLAY_BROADCAST)
+        override fun onPause() = send(MainActivity.ACTION_PAUSE_BROADCAST)
+        override fun onSeekTo(pos: Long) {
+            sendBroadcast(
+                Intent(MainActivity.ACTION_SEEK_TO_BROADCAST)
+                    .setPackage(packageName)
+                    .putExtra(MainActivity.EXTRA_SEEK_POSITION_MS, pos)
+            )
+        }
         override fun onSkipToNext() = send(MainActivity.ACTION_SKIP_NEXT_BROADCAST)
         override fun onSkipToPrevious() = send(MainActivity.ACTION_SKIP_PREV_BROADCAST)
         override fun onStop() = send(MainActivity.ACTION_STOP_BROADCAST)
@@ -92,7 +105,9 @@ class BackgroundPlaybackService : Service() {
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
                 val art = loadArt(intent?.getStringExtra(EXTRA_ART_PATH))
                 intent?.getStringArrayListExtra(EXTRA_LABELS)?.let { if (it.size >= 6) labels = it }
-                isPlayingState = isPlaying
+                positionMs = intent?.getLongExtra(EXTRA_POSITION_MS, 0L) ?: 0L
+                durationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 0L) ?: 0L
+                speed = intent?.getFloatExtra(EXTRA_SPEED, 1f) ?: 1f
                 updateSession(title, isPlaying, art)
                 startForeground(NOTIF_ID, buildNotification(title, isPlaying, art))
                 acquireWakeLock()
@@ -106,19 +121,24 @@ class BackgroundPlaybackService : Service() {
         val meta = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "VideoVault")
-            .apply { if (art != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art) }
+            .apply {
+                if (art != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+                // Без длительности система показывает «00:00 / 00:00» и пустой ползунок.
+                if (durationMs > 0) putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+            }
             .build()
         s.setMetadata(meta)
         val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
             PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_STOP
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_STOP or
+            PlaybackStateCompat.ACTION_SEEK_TO
         s.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
                 .setState(
                     if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                    PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
-                    if (isPlaying) 1f else 0f
+                    positionMs.coerceAtLeast(0L),
+                    if (isPlaying) speed else 0f
                 )
                 .build()
         )
@@ -200,8 +220,10 @@ class BackgroundPlaybackService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(R.drawable.ic_pip_skip_previous, labels[1],
                 action(13, MainActivity.ACTION_SKIP_PREV_BROADCAST))
+            // Кнопка шлёт «пауза», пока играет, и «играть», пока стоит, — не переключатель.
             .addAction(playPauseIcon, playPauseLabel,
-                action(10, MainActivity.ACTION_PLAY_PAUSE_BROADCAST))
+                action(10, if (isPlaying) MainActivity.ACTION_PAUSE_BROADCAST
+                           else MainActivity.ACTION_PLAY_BROADCAST))
             .addAction(R.drawable.ic_pip_skip_next, labels[4],
                 action(11, MainActivity.ACTION_SKIP_NEXT_BROADCAST))
             // Кнопка Stop шлёт broadcast, который слушает MainActivity — она и

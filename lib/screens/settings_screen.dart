@@ -62,6 +62,9 @@ class SettingsScreen extends StatelessWidget {
                 ),
 
                 const SizedBox(height: 16),
+                const _BackgroundPlaybackCard(),
+
+                const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -98,6 +101,42 @@ class SettingsScreen extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Что делать после «Свернуть, звук в фоне» в плеере.
+class _BackgroundPlaybackCard extends StatelessWidget {
+  const _BackgroundPlaybackCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = SettingsService.instance;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ListenableBuilder(
+        listenable: settings,
+        builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Звук в фоне'), style: TextStyle(color: Colors.white54, fontSize: 12)),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.exit_to_app, color: Colors.white54),
+            title: Text(tr('Сворачивать приложение сразу')),
+            subtitle: Text(
+              tr('После «Свернуть, звук в фоне» приложение уходит на рабочий стол. '
+              'Если выключено — закрывается только плеер, а вы остаётесь в приложении'),
+              style: TextStyle(fontSize: 12),
+            ),
+            value: settings.backgroundLeavesApp,
+            onChanged: settings.setBackgroundLeavesApp,
+          ),
+        ]),
       ),
     );
   }

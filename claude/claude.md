@@ -74,6 +74,19 @@ CI публикует GitHub Release `build-N` с APK, `UpdateService` его с
 
 ## Фоновый звук и громкость
 См. «Плеер» в `PROJECT_MAP_APP.md`: при сворачивании звук уходит в `just_audio` (video_player теряет Surface в фоне). Не проверено сборкой.
+
+### Фоновый звук: правки декабря 2026 (не проверено сборкой)
+- **Провал звука при выходе из приложения** — причина: `video_player_android` создаёт ExoPlayer с `handleAudioFocus=true`, а `just_audio.play()` по умолчанию
+  сам берёт аудиофокус → видео мгновенно встаёт на паузу, пока аудиоплеер только запускается. Теперь `AudioPlayer(handleAudioSessionActivation: false)`
+  (`PlaybackManager._ensureAudio`), а фокус берётся вручную через `audio_session` (`_setAudioSessionActive`) уже ПОСЛЕ передачи звука и отдаётся в `_stopAudioEngine`.
+  Пакет `audio_session: any` добавлен в pubspec (это зависимость just_audio, версию подбирает pub).
+- **Настройка «Сворачивать приложение сразу»** (Настройки → «Звук в фоне», `SettingsService.backgroundLeavesApp`, по умолчанию выкл.): после «Свернуть, звук в фоне»
+  плеер закрывается и приложение уходит на рабочий стол (`PipService.moveToBackground` → `moveTaskToBack`); звук передаётся аудиоплееру заранее
+  (`PlaybackManager.prepareLeaveApp`), т.к. при программном сворачивании сигнала `userLeaveHint` нет. Выкл. — закрывается только плеер, пользователь остаётся в приложении.
+- **Уведомление**: MediaSession получает длительность (`METADATA_KEY_DURATION`) и позицию/скорость (`PlaybackState`), поддерживается перемотка с ползунка
+  (`ACTION_SEEK_TO` → broadcast → `pipAction_seekTo`). Позиция досылается из `PipService.updateBackgroundNotification` только при перемотке/смене трека (система двигает ползунок сама).
+- **Значок паузы при автопереходе**: защёлка `_autoAdvancing` (`_beginTransition`) держит «играет» на время смены ролика; кнопки уведомления шлют явные
+  `PLAY`/`PAUSE`, а не переключатель; при активном диапазоне повтора `_tick` теперь тоже обновляет уведомление (раньше return проскакивал `_syncPipState`).
 Если в фоне всё равно тишина — смотреть, приходят ли `hidden/paused` (`_onLifecycle`) и не падает ли `_switchToAudioEngine` (ошибки там молча глотаются).
 
 ## Gradle и AGP

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
@@ -34,6 +35,9 @@ class ResumeChoice {
 class PlaybackManager extends ChangeNotifier {
   PlaybackManager._internal() {
     PipService.instance.onPlayPauseAction = togglePlayPause;
+    PipService.instance.onPlayAction = play;
+    PipService.instance.onPauseAction = pause;
+    PipService.instance.onSeekToAction = (ms) => seekTo(Duration(milliseconds: ms));
     PipService.instance.onSkipNextAction = playNext;
     PipService.instance.onSkipPrevAction = playPrevious;
     PipService.instance.onForward10Action = () => skipForward(const Duration(seconds: 10));
@@ -84,6 +88,11 @@ class PlaybackManager extends ChangeNotifier {
   // диапазон повтора и переход к следующему видео работают в обоих режимах
   // через один и тот же _tick().
   AudioPlayer? _audio;
+  // handleAudioSessionActivation: false — just_audio НЕ забирает аудиофокус сам. Раньше
+  // его запрос при старте аудиоплеера мгновенно ставил на паузу ExoPlayer видео (тот держит
+  // фокус), а сам аудиоплеер ещё только запускался: отсюда слышимый провал при сворачивании.
+  // Фокус берём вручную (_setAudioSessionActive) уже ПОСЛЕ того, как звук передан.
+  AudioPlayer _ensureAudio() => _audio ??= AudioPlayer(handleAudioSessionActivation: false);
   bool _audioActive = false;
   bool _audioSwitching = false;
   StreamSubscription<Duration>? _audioPosSub;
@@ -96,6 +105,25 @@ class PlaybackManager extends ChangeNotifier {
   bool _playingAtLeave = false;
   Duration _positionAtLeave = Duration.zero;
   int? _videoControllerVideoId;
+
+  // ── Автопереход: значок «играет» в уведомлении ──────────────────────────
+  // На время смены ролика плеер на мгновение «не играет» (старый закончился, новый ещё
+  // грузится) — без этой защёлки в уведомлении и в PiP мелькал/залипал значок паузы.
+  bool _autoAdvancing = false;
+  int? _transitionTargetId;
+  Timer? _transitionTimer;
+
+  void _beginTransition(Video target) {
+    _autoAdvancing = true;
+    _transitionTargetId = target.id;
+    _transitionTimer?.cancel();
+    // Предохранитель: если новый ролик так и не заиграл (ошибка/нет файла) — не врём
+    // в уведомлении «играет» дольше нескольких секунд.
+    _transitionTimer = Timer(const Duration(seconds: 6), () {
+      _autoAdvancing = false;
+      _syncPipState();
+    });
+  }
 
   // ── Продолжить с места остановки ────────────────────────────────────
   // Порог, ниже/выше которого не считаем нужным ни сохранять, ни
@@ -278,18 +306,30 @@ class PlaybackManager extends ChangeNotifier {
       final end = effectiveEnd == Duration.zero ? dur : effectiveEnd;
       if (pos >= end - const Duration(milliseconds: 150)) {
         if (endBehavior == 'next' && hasNext) {
-          playNext();
+          // Тик приходит каждые 200–500 мс, пока грузится следующее — без защёлки
+          // playNext() запускался бы по нескольку раз и перескакивал ролики.
+          if (!_endHandled) {
+            _endHandled = true;
+            playNext();
+          }
         } else if (endBehavior == 'next' && !hasNext &&
             playlist != null && playlist!.length > 1) {
           // "Затем следующее" на ПОСЛЕДНЕМ видео плейлиста/альбома — следующего
           // нет, по кругу переходим на первое (та же логика, что и для видео
           // без диапазона повтора).
-          playFirst();
+          if (!_endHandled) {
+            _endHandled = true;
+            playFirst();
+          }
         } else {
           seek(effectiveStart);
           if (!playing) play();
         }
       }
+      // Раньше при активном диапазоне повтора сюда не доходило ни обновление
+      // уведомления, ни экранного wakelock — значок и позиция в уведомлении «застывали».
+      _syncWakelock();
+      _syncPipState();
       return;
     }
 
@@ -429,12 +469,12 @@ class PlaybackManager extends ChangeNotifier {
     // на экран/сброситься.
     final wasBackgroundAudio = isBackgroundAudio;
     final wasMinimized = isMinimized;
+    _beginTransition(next);
     await loadAndPlay(next, playlist: playlist, index: currentIndex);
     if (wasBackgroundAudio) {
       isBackgroundAudio = true;
       _preparing = _prepareAudio(next);
-      await PipService.instance.updateBackgroundNotification(
-          title: next.title, isPlaying: true, artPath: next.thumbnailPath);
+      _syncPipState();
     }
     if (wasMinimized) {
       isMinimized = true;
@@ -461,12 +501,12 @@ class PlaybackManager extends ChangeNotifier {
     final prev = playlist![currentIndex];
     final wasBackgroundAudio = isBackgroundAudio;
     final wasMinimized = isMinimized;
+    _beginTransition(prev);
     await loadAndPlay(prev, playlist: playlist, index: currentIndex);
     if (wasBackgroundAudio) {
       isBackgroundAudio = true;
       _preparing = _prepareAudio(prev);
-      await PipService.instance.updateBackgroundNotification(
-          title: prev.title, isPlaying: true, artPath: prev.thumbnailPath);
+      _syncPipState();
     }
     if (wasMinimized) {
       isMinimized = true;
@@ -489,16 +529,30 @@ class PlaybackManager extends ChangeNotifier {
     // Сохраняем режимы сворачивания при автопереходе — так же, как playNext.
     final wasBackgroundAudio = isBackgroundAudio;
     final wasMinimized = isMinimized;
+    _beginTransition(first);
     await loadAndPlay(first, playlist: playlist, index: 0);
     if (wasBackgroundAudio) {
       isBackgroundAudio = true;
       _preparing = _prepareAudio(first);
-      await PipService.instance.updateBackgroundNotification(
-          title: first.title, isPlaying: true, artPath: first.thumbnailPath);
+      _syncPipState();
     }
     if (wasMinimized) {
       isMinimized = true;
       notifyListeners();
+    }
+  }
+
+  /// Явное «играть» (кнопка уведомления / гарнитура): если уже играет — ничего не делает.
+  void play() {
+    if (!isPlaying) togglePlayPause();
+  }
+
+  /// Явная «пауза»: если уже на паузе — ничего не делает.
+  void pause() {
+    if (isPlaying) {
+      togglePlayPause();
+    } else {
+      _syncPipState(); // значок мог отстать — просто поправляем его
     }
   }
 
@@ -513,7 +567,8 @@ class PlaybackManager extends ChangeNotifier {
           _db.updateLastPosition(video!.id!, audio.position.inMilliseconds);
         }
       } else {
-        audio.play();
+        // Фокус могли отобрать (звонок, другой плеер) — берём заново, затем играем.
+        _setAudioSessionActive(true).whenComplete(() { audio.play(); });
       }
       notifyListeners();
       _syncPipState();
@@ -568,14 +623,41 @@ class PlaybackManager extends ChangeNotifier {
     ctrl.seekTo(target > dur ? dur : target);
   }
 
+  // Текущая позиция/длительность/скорость — для ползунка в уведомлении. Источник —
+  // тот движок, который сейчас ведёт звук.
+  Duration get _curPos => _audioActive
+      ? (_audio?.position ?? Duration.zero)
+      : (controller?.value.position ?? Duration.zero);
+  Duration get _curDur {
+    final d = _audioActive ? _audio?.duration : null;
+    return d ?? controller?.value.duration ?? Duration.zero;
+  }
+
+  double get _curSpeed =>
+      _audioActive ? (_audio?.speed ?? 1.0) : (controller?.value.playbackSpeed ?? 1.0);
+
   void _syncPipState() {
-    final title = currentVideo?.title ?? 'VideoVault';
+    final video = currentVideo;
+    final title = video?.title ?? 'VideoVault';
     final aspect = controller?.value.aspectRatio;
+    // Новый ролик действительно заиграл — защёлка автоперехода больше не нужна.
+    if (_autoAdvancing && isPlaying && video?.id != null && video!.id == _transitionTargetId) {
+      _autoAdvancing = false;
+      _transitionTimer?.cancel();
+    }
+    // На время автоперехода показываем «играет», а не мигаем значком паузы.
+    final playing = isPlaying || _autoAdvancing;
     PipService.instance.updateState(
-      isPlaying: isPlaying, hasNext: hasNext, title: title, aspectRatio: aspect);
+      isPlaying: playing, hasNext: hasNext, title: title, aspectRatio: aspect);
     if (isBackgroundAudio) {
       PipService.instance.updateBackgroundNotification(
-          title: title, isPlaying: isPlaying, artPath: currentVideo?.thumbnailPath);
+        title: title,
+        isPlaying: playing,
+        artPath: video?.thumbnailPath,
+        positionMs: _curPos.inMilliseconds,
+        durationMs: _curDur.inMilliseconds,
+        speed: _curSpeed,
+      );
     }
   }
 
@@ -639,6 +721,9 @@ class PlaybackManager extends ChangeNotifier {
       title: currentVideo!.title,
       isPlaying: isPlaying,
       artPath: currentVideo!.thumbnailPath,
+      positionMs: _curPos.inMilliseconds,
+      durationMs: _curDur.inMilliseconds,
+      speed: _curSpeed,
     );
   }
 
@@ -650,6 +735,8 @@ class PlaybackManager extends ChangeNotifier {
   }
 
   Future<void> close() async {
+    _autoAdvancing = false;
+    _transitionTimer?.cancel();
     if (isBackgroundAudio) {
       await PipService.instance.stopBackgroundPlayback();
     }
@@ -709,13 +796,26 @@ class PlaybackManager extends ChangeNotifier {
   /// только когда окно полностью закроется.
   void _onUserLeaveHint() {
     if (!isBackgroundAudio || _audioActive) return;
+    _captureLeaveState();
+    _switchToAudioEngine();
+  }
+
+  void _captureLeaveState() {
     final ctrl = controller;
     if (ctrl != null && ctrl.value.isInitialized) {
       _playingAtLeave = ctrl.value.isPlaying;
       _positionAtLeave = ctrl.value.position;
       _leaveWatch = Stopwatch()..start();
     }
-    _switchToAudioEngine();
+  }
+
+  /// Передать звук аудиоплееру ПРЯМО СЕЙЧАС, пока приложение ещё на экране. Нужно, когда
+  /// приложение сворачивается программно (настройка «Сворачивать приложение сразу»):
+  /// системного сигнала «пользователь уходит» в этом случае нет.
+  Future<void> prepareLeaveApp() async {
+    if (!isBackgroundAudio || _audioActive) return;
+    _captureLeaveState();
+    await _switchToAudioEngine();
   }
 
   void _onPipChanged(bool inPip) {
@@ -762,7 +862,7 @@ class PlaybackManager extends ChangeNotifier {
     if (_leaveWatch == null) _leaveWatch = Stopwatch()..start();
     _audioSwitching = true;
     try {
-      final audio = _audio ??= AudioPlayer();
+      final audio = _ensureAudio();
       await _audioPosSub?.cancel();
       await _audioStateSub?.cancel();
       // Файл обычно уже открыт заранее (_prepareAudio) — тогда остаётся только
@@ -788,6 +888,8 @@ class PlaybackManager extends ChangeNotifier {
       _audioPosSub = audio.positionStream.listen(_onAudioTick);
       _audioStateSub = audio.playerStateStream.listen((_) => _onAudioTick(audio.position));
       if (playing) {
+        // Аудиофокус тут НЕ запрашивается (см. _ensureAudio), поэтому видео продолжает
+        // звучать, пока аудиоплеер раскачивается.
         audio.play(); // Future завершается только по окончании — не ждём
         // Короткое перекрытие вместо провала: видео замолкает, только когда
         // аудиоплеер уже заиграл (на глаз/слух это ~150 мс одного и того же звука).
@@ -795,6 +897,9 @@ class PlaybackManager extends ChangeNotifier {
       }
       await ctrl.setVolume(0);
       await ctrl.pause();
+      // Видео замолчало и отпустило фокус — теперь фокус берёт аудиоплеер (звонки,
+      // другие плееры, отключение наушников обрабатываются как раньше).
+      if (playing) await _setAudioSessionActive(true);
     } catch (_) {
       // Не вышло запустить аудио-движок — остаёмся на video_player как раньше.
       _audioActive = false;
@@ -858,6 +963,7 @@ class PlaybackManager extends ChangeNotifier {
         start = saved;
       }
       await audio.seek(start);
+      await _setAudioSessionActive(true);
       audio.play();
       notifyListeners();
       _syncPipState();
@@ -923,13 +1029,28 @@ class PlaybackManager extends ChangeNotifier {
         await _audio?.stop();
       }
     } catch (_) {}
+    // Фокус отдаём ДО того, как видео-плеер запросит свой (иначе мы бы «перебили» его).
+    await _setAudioSessionActive(false);
+  }
+
+  bool _audioSessionHeld = false;
+
+  /// Берёт/отдаёт аудиофокус Android вручную (just_audio этого больше не делает сам).
+  /// «Отдать» без предварительного «взять» ничего не делает — чужой фокус не трогаем.
+  Future<void> _setAudioSessionActive(bool active) async {
+    if (!active && !_audioSessionHeld) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(active);
+      _audioSessionHeld = active;
+    } catch (_) {}
   }
 
   /// Открывает файл [video] в аудиоплеере заранее (без воспроизведения).
   Future<void> _prepareAudio(Video video) async {
     if (_preparedAudioVideoId == video.id || _audioActive) return;
     try {
-      final audio = _audio ??= AudioPlayer();
+      final audio = _ensureAudio();
       _preparedAudioVideoId = null;
       await audio.setFilePath(video.filePath);
       await audio.setVolume(volume);
