@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 import '../models/database.dart';
 import '../services/download_service.dart';
 import '../services/pip_service.dart';
+import '../services/settings_service.dart';
 import '../services/media_export_service.dart';
 import '../widgets/video_actions_sheet.dart';
 import '../widgets/video_albums_dialog.dart';
@@ -525,7 +526,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _enableBackgroundAudio() async {
     _minimizing = true;
     await _mgr.enableBackgroundAudio();
+    // Настройка «Сворачивать приложение сразу»: после закрытия плеера уходим на рабочий
+    // стол. Звук передаём аудиоплееру ДО этого, пока приложение ещё на экране, — так
+    // нет провала (системного сигнала «пользователь ушёл» при программном сворачивании нет).
+    final leaveApp = SettingsService.instance.backgroundLeavesApp;
+    if (leaveApp) await _mgr.prepareLeaveApp();
     if (mounted) Navigator.of(context).pop();
+    if (leaveApp) await PipService.instance.moveToBackground();
   }
 
   void _showExportOptions() {

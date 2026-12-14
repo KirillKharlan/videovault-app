@@ -232,6 +232,14 @@ download_screen: кнопка «Скачать»
 раннему сигналу — `Activity.onUserLeaveHint` (Домой/недавние; канал `com.videovault/pip`, метод `userLeaveHint`), с поправкой позиции на
 прошедшее время и ~150 мс перекрытия, пока видео не заглушено. `hidden/paused` остаются запасным путём. Если вместо этого включился PiP —
 звук возвращается видео (`_onPipChanged`).
+**Аудиофокус (важно для «дырки» при сворачивании).** ExoPlayer видео держит аудиофокус (`handleAudioFocus=true` в `video_player_android`), а `just_audio.play()`
+по умолчанию сам его запрашивает — видео вставало на паузу раньше, чем аудиоплеер начинал звучать. Поэтому `AudioPlayer` создаётся с
+`handleAudioSessionActivation: false` (`_ensureAudio`), а фокус берётся/отдаётся вручную через `audio_session` (`_setAudioSessionActive`): берётся после передачи звука,
+отдаётся в `_stopAudioEngine` до того, как видео запросит свой. **Настройка «Сворачивать приложение сразу»** (`SettingsService.backgroundLeavesApp`):
+после «Свернуть, звук в фоне» плеер закрывается и вызывается `PlaybackManager.prepareLeaveApp()` + `PipService.moveToBackground()` (`moveTaskToBack`).
+**Ползунок/длительность в уведомлении:** `PipService.updateBackgroundNotification(positionMs, durationMs, speed)` → `BackgroundPlaybackService` (METADATA_KEY_DURATION,
+PlaybackState с позицией и скоростью, `ACTION_SEEK_TO` → broadcast → `pipAction_seekTo` → `PlaybackManager.seekTo`). Кнопки уведомления шлют явные
+`ACTION_PLAY`/`ACTION_PAUSE`; защёлка `_autoAdvancing` не даёт значку паузы мигать при автопереходе. Не проверено сборкой.
 **Управление из уведомления, с экрана блокировки и наушников.** `BackgroundPlaybackService` — это MediaSession (`androidx.media:media`) и
 уведомление в стиле медиаплеера: обложка (`artPath` = миниатюра видео), кнопки «предыдущее / пауза / следующее / стоп»; нажатия (в том числе
 с экрана блокировки и кнопок наушников/Bluetooth) уходят broadcast'ом в `MainActivity` → Flutter (`pipAction_*` → `PlaybackManager`:
