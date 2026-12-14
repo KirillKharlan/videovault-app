@@ -20,6 +20,12 @@ class PipService {
   // PlayerScreen!) — иначе после сворачивания в фон и закрытия экрана
   // плеера кнопки в уведомлении перестанут работать.
   void Function()? onPlayPauseAction;
+  // Явные «играть» / «пауза» (кнопки уведомления и MediaSession) — в отличие от
+  // переключателя не могут перевернуть состояние, если значок отстал от плеера.
+  void Function()? onPlayAction;
+  void Function()? onPauseAction;
+  // Перемотка с ползунка в уведомлении (позиция в миллисекундах).
+  void Function(int positionMs)? onSeekToAction;
   void Function()? onSkipNextAction;
   void Function()? onSkipPrevAction;
   void Function()? onForward10Action;
@@ -51,6 +57,16 @@ class PipService {
       case 'pipAction_playPause':
         onPlayPauseAction?.call();
         break;
+      case 'pipAction_play':
+        onPlayAction?.call();
+        break;
+      case 'pipAction_pause':
+        onPauseAction?.call();
+        break;
+      case 'pipAction_seekTo':
+        final ms = call.arguments;
+        if (ms is num) onSeekToAction?.call(ms.toInt());
+        break;
       case 'pipAction_skipNext':
         onSkipNextAction?.call();
         break;
@@ -73,12 +89,19 @@ class PipService {
   /// соотношение сторон текущего видео) — влияет на панель действий
   /// системного PiP, а также на форму самого PiP-окна, если оно уже открыто
   /// (важно при автопереходе между видео с разным соотношением сторон).
+  String? _lastPipSignature;
+
   Future<void> updateState({
     required bool isPlaying,
     required bool hasNext,
     String? title,
     double? aspectRatio,
   }) async {
+    // Менеджер зовёт это на каждый тик позиции — на нативную сторону шлём
+    // только реальные изменения.
+    final signature = '$isPlaying|$hasNext|$title|$aspectRatio';
+    if (signature == _lastPipSignature) return;
+    _lastPipSignature = signature;
     try {
       final args = <String, dynamic>{
         'isPlaying': isPlaying,
@@ -112,20 +135,49 @@ class PipService {
   // Последнее отправленное в уведомление: менеджер вызывает обновление на каждый
   // тик позиции, а перерисовывать уведомление нужно только при реальных изменениях.
   String? _lastBgSignature;
+  // Что системе известно о позиции: она сама двигает ползунок в уведомлении, пока
+  // «играет», поэтому позицию досылаем только при перемотке/смене трека.
+  int _bgPosMs = 0;
+  DateTime _bgPosAt = DateTime.now();
+  bool _bgPlaying = false;
+  double _bgSpeed = 1.0;
+
+  Map<String, dynamic> _bgArgs({
+    required String title,
+    required bool isPlaying,
+    String? artPath,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+  }) {
+    _bgPosMs = positionMs;
+    _bgPosAt = DateTime.now();
+    _bgPlaying = isPlaying;
+    _bgSpeed = speed;
+    return {
+      'title': title,
+      'isPlaying': isPlaying,
+      'artPath': artPath,
+      'labels': _notificationLabels(),
+      'positionMs': positionMs,
+      'durationMs': durationMs,
+      'speed': speed,
+    };
+  }
 
   Future<void> startBackgroundPlayback({
     required String title,
     required bool isPlaying,
     String? artPath,
+    int positionMs = 0,
+    int durationMs = 0,
+    double speed = 1.0,
   }) async {
-    _lastBgSignature = '$title|$isPlaying|$artPath';
+    _lastBgSignature = '$title|$isPlaying|$artPath|$durationMs|$speed';
     try {
-      await _channel.invokeMethod('startBackgroundService', {
-        'title': title,
-        'isPlaying': isPlaying,
-        'artPath': artPath,
-        'labels': _notificationLabels(),
-      });
+      await _channel.invokeMethod('startBackgroundService', _bgArgs(
+        title: title, isPlaying: isPlaying, artPath: artPath,
+        positionMs: positionMs, durationMs: durationMs, speed: speed));
     } catch (_) {}
   }
 
@@ -133,17 +185,30 @@ class PipService {
     required String title,
     required bool isPlaying,
     String? artPath,
+    int positionMs = 0,
+    int durationMs = 0,
+    double speed = 1.0,
   }) async {
-    final signature = '$title|$isPlaying|$artPath';
-    if (signature == _lastBgSignature) return;
+    final signature = '$title|$isPlaying|$artPath|$durationMs|$speed';
+    // Где ползунок должен быть сейчас по версии системы — если позиция ушла дальше
+    // полутора секунд (перемотка, повтор диапазона, новый трек), досылаем её.
+    final expected = _bgPlaying
+        ? _bgPosMs + (DateTime.now().difference(_bgPosAt).inMilliseconds * _bgSpeed).round()
+        : _bgPosMs;
+    final jumped = (positionMs - expected).abs() > 1500;
+    if (signature == _lastBgSignature && !jumped) return;
     _lastBgSignature = signature;
     try {
-      await _channel.invokeMethod('updateBackgroundNotification', {
-        'title': title,
-        'isPlaying': isPlaying,
-        'artPath': artPath,
-        'labels': _notificationLabels(),
-      });
+      await _channel.invokeMethod('updateBackgroundNotification', _bgArgs(
+        title: title, isPlaying: isPlaying, artPath: artPath,
+        positionMs: positionMs, durationMs: durationMs, speed: speed));
+    } catch (_) {}
+  }
+
+  /// Свернуть приложение на рабочий стол (как кнопка «Домой»), не закрывая его.
+  Future<void> moveToBackground() async {
+    try {
+      await _channel.invokeMethod('moveToBackground');
     } catch (_) {}
   }
 

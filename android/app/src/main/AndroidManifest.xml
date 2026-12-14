@@ -72,6 +72,7 @@
         <service
             android:name=".BackgroundPlaybackService"
             android:exported="false"
+            android:stopWithTask="true"
             android:foregroundServiceType="mediaPlayback" />
     </application>
     <!-- Required to query activities that can process text, see:

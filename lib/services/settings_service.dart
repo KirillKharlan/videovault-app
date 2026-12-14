@@ -15,6 +15,7 @@ class SettingsService extends ChangeNotifier {
   static const _keyDefaultQuality = 'default_quality';
   static const _keySponsorBlock = 'sponsorblock';
   static const _keyHomeSort = 'home_sort';
+  static const _keyBgLeavesApp = 'bg_audio_leaves_app';
 
   PlaybackMode mode = PlaybackMode.video;
   bool _loaded = false;
@@ -26,6 +27,11 @@ class SettingsService extends ChangeNotifier {
 
   /// Автопропуск рекламных вставок (SponsorBlock) для видео с YouTube.
   bool sponsorBlock = true;
+
+  /// «Свернуть, звук в фоне» в плеере: true — приложение сразу уходит на рабочий
+  /// стол; false (по умолчанию) — закрывается только плеер, пользователь остаётся
+  /// в приложении, а звук продолжает играть.
+  bool backgroundLeavesApp = false;
 
   /// Сортировка списка видео на главном экране (имя значения HomeSort в home_screen.dart).
   String homeSort = 'newest';
@@ -44,6 +50,7 @@ class SettingsService extends ChangeNotifier {
     defaultQuality = prefs.getString(_keyDefaultQuality);
     sponsorBlock = prefs.getBool(_keySponsorBlock) ?? true;
     homeSort = prefs.getString(_keyHomeSort) ?? 'newest';
+    backgroundLeavesApp = prefs.getBool(_keyBgLeavesApp) ?? false;
     _loaded = true;
     notifyListeners();
   }
@@ -64,6 +71,13 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyHomeSort, sort);
+  }
+
+  Future<void> setBackgroundLeavesApp(bool value) async {
+    backgroundLeavesApp = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyBgLeavesApp, value);
   }
 
   Future<void> setSponsorBlock(bool enabled) async {
