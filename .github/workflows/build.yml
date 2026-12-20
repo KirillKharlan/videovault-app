@@ -81,13 +81,23 @@ jobs:
           if [ -n "$VV_LINEAGE_BASE64" ] && [ -n "$VV_KEYSTORE_FILE" ]; then
             APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             echo "$VV_LINEAGE_BASE64" | base64 -d > "$RUNNER_TEMP/lineage.bin"
-            # v1 (JAR-подпись) нужна только Android до 7.0, а minSdk приложения — 24; к тому же
-            # в цепочке смены ключа v1 допустима лишь вместе со СТАРЫМ ключом, которого здесь нет.
-            # Остаются v2 и v3 (в v3 лежит цепочка преемственности, её читает Android 9+).
+            # Правила цепочки смены ключа (apksigner): старые схемы подписи (v1/v2) подписывает
+            # САМЫЙ СТАРЫЙ ключ, а схему v3 — новый, и именно в v3 лежит цепочка преемственности
+            # (Android 9+ читает v3 и принимает обновление поверх сборки со старым ключом).
+            # Поэтому первым подписантом идёт старый ключ из репозитория (он публичный, и для
+            # v1/v2 это допустимо), вторым (--next-signer) — новый из секретов.
+            # Устройства Android 7–8 читают только v1/v2, то есть старый ключ: они и дальше
+            # обновляются, но сменить ключ у них нельзя.
+            # Когда все устройства обновятся, этот шаг убирают, и APK подписывается только новым
+            # ключом (SECURITY.md, шаг 8).
+            OLD_KS=android/keystore/videovault.keystore
+            [ -f "$OLD_KS" ] || { echo "::error::Нет $OLD_KS — без старого ключа цепочку смены ключа не применить"; exit 1; }
             "$APKSIGNER" sign \
+              --ks "$OLD_KS" --ks-key-alias videovault \
+              --ks-pass pass:videovault123 --key-pass pass:videovault123 \
+              --next-signer \
               --ks "$VV_KEYSTORE_FILE" --ks-key-alias "$VV_KEY_ALIAS" \
               --ks-pass env:VV_KEYSTORE_PASSWORD --key-pass env:VV_KEY_PASSWORD \
-              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
               --lineage "$RUNNER_TEMP/lineage.bin" \
               --out "$RUNNER_TEMP/signed.apk" "$APK"
             mv "$RUNNER_TEMP/signed.apk" "$APK"
