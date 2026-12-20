@@ -46,7 +46,7 @@ IndexedStack имеет фиксированные страницы (0 Videos, 1
 `share_plus` 12: `SharePlus.instance.share(ShareParams(files: [XFile(path)]))`.
 
 ## Скачивание: один запрос (`/api/fetch`)
-`DownloadService` сначала вызывает `ApiClient.fetch`: сервер либо сразу отдаёт видео потоком (`_receiveStream` пишет в `dl_<id>.part`,
+(УСТАРЕЛО: серверная схема удалена, ниже — историческое описание) `DownloadService` сначала вызывал `ApiClient.fetch`: сервер либо сразу отдавал видео потоком (`_receiveStream` пишет в `dl_<id>.part`,
 потом переименование), либо возвращает `task_id` — тогда прежняя схема (polling `/api/progress` + `/api/file`). Прямой поток
 возможен только для одиночных mp4 (TikTok, Instagram, YouTube 360p); YouTube 720p+ идёт через задачу. Сборка этого изменения
 не проверялась (Dart-тулчейна у Claude нет) — при ошибках сборки присылай лог.
@@ -74,6 +74,27 @@ CI публикует GitHub Release `build-N` с APK, `UpdateService` его с
 
 ## Фоновый звук и громкость
 См. «Плеер» в `PROJECT_MAP_APP.md`: при сворачивании звук уходит в `just_audio` (video_player теряет Surface в фоне). Не проверено сборкой.
+
+### Фоновый звук: правки декабря 2026 (не проверено сборкой)
+- **Провал звука при выходе из приложения** — причина: `video_player_android` создаёт ExoPlayer с `handleAudioFocus=true`, а `just_audio.play()` по умолчанию
+  сам берёт аудиофокус → видео мгновенно встаёт на паузу, пока аудиоплеер только запускается. Теперь `AudioPlayer(handleAudioSessionActivation: false)`
+  (`PlaybackManager._ensureAudio`), а фокус берётся вручную через `audio_session` (`_setAudioSessionActive`) уже ПОСЛЕ передачи звука и отдаётся в `_stopAudioEngine`.
+  Пакет `audio_session: any` добавлен в pubspec (это зависимость just_audio, версию подбирает pub).
+- **Настройка «Сворачивать приложение сразу»** (Настройки → «Звук в фоне», `SettingsService.backgroundLeavesApp`, по умолчанию выкл.): после «Свернуть, звук в фоне»
+  плеер закрывается и приложение уходит на рабочий стол (`PipService.moveToBackground` → `moveTaskToBack`); звук передаётся аудиоплееру заранее
+  (`PlaybackManager.prepareLeaveApp`), т.к. при программном сворачивании сигнала `userLeaveHint` нет. Выкл. — закрывается только плеер, пользователь остаётся в приложении.
+- **Аудиопоток-«тень»** (`PlaybackManager._startShadow` / `_shadowSync` / `_shadowDriftCheck`): пока включён режим «звук в фоне», `just_audio` играет тот же файл синхронно с видео с громкостью 0
+  (пауза/плей/скорость/перемотки повторяет за видео, дрейф >200 мс правит таймер раз в 2 с). При сворачивании `_switchToAudioEngine` идёт быстрым путём — только включает громкость
+  аудиопотока и глушит видео, без старта и перемотки. Тень перезапускается после автоперехода и возврата из фона. Нужна проверка на телефоне: возможен небольшой рассинхрон на стыке.
+- **Передача звука — по тапу, а не при уходе из приложения.** Причина остаточной паузы: при Home система сама останавливает видео-плеер, и передача звука гонялась с этим. Теперь
+  `enableBackgroundAudio()` сразу запускает тень и переключает звук на аудиопоток (`_startShadow().then(_switchToAudioEngine)`), пока приложение на экране; при сворачивании
+  ничего не происходит. `resumed` больше НЕ возвращает звук видео: он возвращается, когда пользователь снова открывает то же видео (`loadAndPlay` → `_returnToVideo`) или включается PiP.
+  `loadAndPlay(keepAudioEngine: true)` — только для автоперехода внутри менеджера; открытие другого ролика из списка останавливает аудиопоток как обычно.
+- **Уведомление не исчезало после смахивания приложения** — у сервиса не было `android:stopWithTask`. Добавлены `stopWithTask="true"` и `onTaskRemoved` (снимает уведомление и останавливает сервис).
+- **Уведомление**: MediaSession получает длительность (`METADATA_KEY_DURATION`) и позицию/скорость (`PlaybackState`), поддерживается перемотка с ползунка
+  (`ACTION_SEEK_TO` → broadcast → `pipAction_seekTo`). Позиция досылается из `PipService.updateBackgroundNotification` только при перемотке/смене трека (система двигает ползунок сама).
+- **Значок паузы при автопереходе**: защёлка `_autoAdvancing` (`_beginTransition`) держит «играет» на время смены ролика; кнопки уведомления шлют явные
+  `PLAY`/`PAUSE`, а не переключатель; при активном диапазоне повтора `_tick` теперь тоже обновляет уведомление (раньше return проскакивал `_syncPipState`).
 Если в фоне всё равно тишина — смотреть, приходят ли `hidden/paused` (`_onLifecycle`) и не падает ли `_switchToAudioEngine` (ошибки там молча глотаются).
 
 ## Gradle и AGP
@@ -110,7 +131,7 @@ CI берёт Flutter `stable` без закрепления версии, и о
 ## Документация
 `README.md`, `PROJECT_MAP_APP.md` (карта кода, БД, API, сборка) и `PROJECT_MAP_BACKEND.md`/`README_DEPLOY.md` бэкенда
 сверены с кодом в ноябре 2026. Объявленные, но не используемые в `lib/` пакеты: `permission_handler`, `timeago`, `intl`,
-`share_handler`. Адрес бэкенда: `https://videovault-server.onrender.com` (`api_client.dart`). Постоянный keystore
+`share_handler`. Клиент сервера (`api_client.dart`) и зависимости `http`/`permission_handler`/`share_handler` удалены. Ранее постоянный keystore
 (`android/keystore/`) лежит в репо намеренно — подпись сборок в CI.
 
 ## Бэкенд (Python, Render free)
@@ -135,3 +156,13 @@ CI берёт Flutter `stable` без закрепления версии, и о
 - Вкладка-ярлык последнего открытого альбома (была сделана, в текущую базу не попала).
 - Идеи на потом: встроенный браузер YouTube (webview), передача видео по локальной Wi-Fi,
   мост Spotify → YouTube.
+
+## Безопасность и резервная копия (декабрь 2026, не проверено сборкой)
+- **Подпись релизов**: ключ больше не должен жить в репозитории (он публичный). `build.gradle.kts` берёт ключ из секретов/`key.properties`; без них — переходный старый ключ с предупреждением.
+  Смена ключа без переустановки: `tools/rotate-signing-key.ps1|sh` + секреты `VV_*` + шаг «Re-sign with key rotation lineage» в CI. Порядок — `SECURITY.md`. После успешной смены удалить
+  `android/keystore/videovault.keystore` и блок `legacyPublic`.
+- **Прочее**: проверка ссылок перед yt-dlp (Dart + нативно), получатель `ACTION_*` не экспортируется на всех API (`ContextCompat.RECEIVER_NOT_EXPORTED`), `allowBackup=false`, убраны `READ_MEDIA_*`/`READ_EXTERNAL_STORAGE`
+  (проверить импорт из галереи!), `UpdateService` проверяет тег/имя файла/репозиторий/HTTPS/SHA-256.
+- **Копия**: `restore` — одна транзакция (`AppDatabase.runInTransaction`, исполнитель берётся через `_exec` по значению зоны; внутрь транзакции можно вызывать только методы из списка в комментарии),
+  один `DBChangeNotifier.batch`; альбомы сопоставляются по `id` из копии (старые копии без id — по имени); значения разбираются безопасно; недостающие видео ведут отчёт `RestoreReport`
+  (файл `restore_report.json`, «Повторить», «Скопировать список»). Для regression-проверки логики копии использовался стенд с базой в памяти (`/tmp/bt`, 49 проверок) — в репозиторий не входит.

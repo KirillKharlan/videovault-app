@@ -4,7 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import '../api/api_client.dart';
+import '../models/video_info.dart';
 import '../models/database.dart';
 import 'download_foreground.dart';
 import 'local_ytdlp_service.dart';
@@ -327,7 +327,7 @@ class DownloadService {
 
   String _sanitize(String name) {
     final clean = name
-        .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return clean.length > 60 ? clean.substring(0, 60) : (clean.isEmpty ? 'video' : clean);

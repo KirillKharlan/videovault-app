@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../api/api_client.dart';
+import '../models/video_info.dart';
+import 'url_utils.dart';
 import '../models/database.dart' show VideoChapter;
 import '../i18n/i18n.dart';
 
@@ -178,8 +179,15 @@ class LocalYtdlpService {
     return false;
   }
 
+  static void _requireWebUrl(String url) {
+    if (!isSafeWebUrl(url.trim())) {
+      throw LocalYtdlpException(tr('Это не похоже на ссылку: нужен адрес вида https://…'));
+    }
+  }
+
   /// Список видео плейлиста (быстро: без загрузки подробностей каждого).
   Future<PlaylistInfo> fetchPlaylist(String url) async {
+    _requireWebUrl(url);
     await ensureInitialized();
     final raw = await _invoke<String>('playlist', {'url': url});
     final text = raw ?? '';
@@ -228,6 +236,7 @@ class LocalYtdlpService {
 
   /// Метаданные видео, полученные на телефоне.
   Future<VideoInfo> fetchInfo(String url) async {
+    _requireWebUrl(url);
     await ensureInitialized();
     final raw = await _invoke<String>('info', {'url': url});
     return parseInfoJson(raw ?? '');
@@ -244,6 +253,7 @@ class LocalYtdlpService {
     bool keepOnFailure = false,
     void Function(double percent, int etaSeconds)? onProgress,
   }) async {
+    _requireWebUrl(url);
     await ensureInitialized();
     final fmt = formatFor(quality);
     if (onProgress != null) _progressListeners[id] = onProgress;

@@ -38,3 +38,16 @@ String normalizeVideoUrl(String raw) {
   }
   return '$host$path${query.isEmpty ? '' : '?$query'}'.toLowerCase();
 }
+
+/// Принимаем только обычные веб-ссылки (http/https с адресом сайта). Всё остальное —
+/// `file://`, `content://`, ключи командной строки вроде `--exec=…` — не должно
+/// доходить до yt-dlp: ссылка передаётся ему аргументом, и строка, начинающаяся с «-»,
+/// была бы принята за опцию. Проверяется и в Dart, и в нативном мосте.
+bool isSafeWebUrl(String url) {
+  if (url.isEmpty || url.length > 4096) return false;
+  // В настоящей ссылке нет пробелов и управляющих символов (пробелы по краям обрезают вызывающие).
+  if (RegExp(r'[\s\x00-\x1F]').hasMatch(url)) return false;
+  final u = Uri.tryParse(url);
+  if (u == null || !u.hasAuthority || u.host.isEmpty) return false;
+  return u.scheme == 'http' || u.scheme == 'https';
+}

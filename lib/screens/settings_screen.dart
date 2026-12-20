@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../screens/storage_screen.dart';
 import '../services/backup_service.dart';
+import '../services/download_manager.dart';
 import '../services/pip_service.dart';
 import '../services/local_ytdlp_service.dart';
 import '../widgets/safe_bottom_sheet.dart';
@@ -62,6 +64,9 @@ class SettingsScreen extends StatelessWidget {
                 ),
 
                 const SizedBox(height: 16),
+                const _BackgroundPlaybackCard(),
+
+                const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -98,6 +103,42 @@ class SettingsScreen extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Что делать после «Свернуть, звук в фоне» в плеере.
+class _BackgroundPlaybackCard extends StatelessWidget {
+  const _BackgroundPlaybackCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = SettingsService.instance;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ListenableBuilder(
+        listenable: settings,
+        builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Звук в фоне'), style: TextStyle(color: Colors.white54, fontSize: 12)),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.exit_to_app, color: Colors.white54),
+            title: Text(tr('Сворачивать приложение сразу')),
+            subtitle: Text(
+              tr('После «Свернуть, звук в фоне» приложение уходит на рабочий стол. '
+              'Если выключено — закрывается только плеер, а вы остаётесь в приложении'),
+              style: TextStyle(fontSize: 12),
+            ),
+            value: settings.backgroundLeavesApp,
+            onChanged: settings.setBackgroundLeavesApp,
+          ),
+        ]),
       ),
     );
   }
@@ -598,7 +639,7 @@ class _BackupCardState extends State<_BackupCard> {
     setState(() => _busy = true);
     try {
       final r = await BackupService.instance.restore(preview, redownloadMissing: redownload);
-      _snack(trf('Восстановлено: {0} видео{1}{2}', [r.appliedToExisting, r.albumsCreated > 0 ? trf(', новых альбомов: {0}', [r.albumsCreated]) : '', r.queuedDownloads > 0 ? trf(', в очереди скачивания: {0}', [r.queuedDownloads]) : '']));
+      _snack(trf('Восстановлено: {0} видео{1}{2}{3}', [r.appliedToExisting, r.albumsCreated > 0 ? trf(', новых альбомов: {0}', [r.albumsCreated]) : '', r.queuedDownloads > 0 ? trf(', в очереди скачивания: {0}', [r.queuedDownloads]) : '', r.skipped > 0 ? trf(', пропущено записей: {0}', [r.skipped]) : '']));
     } catch (e) {
       _snack(trf('Не удалось восстановить: {0}', [e]));
     }
@@ -636,7 +677,126 @@ class _BackupCardState extends State<_BackupCard> {
             label: Text(tr('Восстановить')),
           ),
         ]),
+        ListenableBuilder(
+          listenable: RestoreReport.instance,
+          builder: (context, _) {
+            final r = RestoreReport.instance;
+            if (r.items.isEmpty) return const SizedBox.shrink();
+            final problems = r.problems.length;
+            return Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _showReport,
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white10,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(children: [
+                    Icon(problems > 0 ? Icons.warning_amber_rounded : Icons.download_done,
+                        color: problems > 0 ? Colors.orangeAccent : Colors.greenAccent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        trf('Скачано после восстановления: {0} из {1}', [r.done, r.items.length]) +
+                            (problems > 0
+                                ? '\n${trf('Не скачалось: {0} — нажмите, чтобы посмотреть', [problems])}'
+                                : ''),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, color: Colors.white38),
+                  ]),
+                ),
+              ),
+            );
+          },
+        ),
       ]),
+    );
+  }
+
+  /// Что не скачалось при восстановлении: название, автор и причина; можно повторить
+  /// или скопировать список (например, чтобы поискать эти видео в другом месте).
+  Future<void> _showReport() async {
+    final report = RestoreReport.instance;
+    report.refreshStale({for (final j in DownloadManager.instance.jobs) j.url});
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => ListenableBuilder(
+        listenable: report,
+        builder: (ctx, _) {
+          final problems = report.problems;
+          String reasonOf(RestoreItem i) => i.status == RestoreItemStatus.interrupted
+              ? tr('Прервано: приложение было закрыто до конца скачивания')
+              : (i.error ?? tr('Неизвестная ошибка'));
+          return AlertDialog(
+            backgroundColor: const Color(0xFF16161E),
+            title: Text(tr('Восстановление: скачивание')),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(trf('Скачано: {0} из {1}', [report.done, report.items.length])),
+                if (report.pending > 0)
+                  Text(trf('Ещё скачивается: {0}', [report.pending]),
+                      style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                if (problems.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(trf('Не скачалось: {0}', [problems.length]),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Flexible(
+                    child: ListView(shrinkWrap: true, children: [
+                      for (final p in problems)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(p.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            [if (p.uploader != null) p.uploader!, reasonOf(p)].join('\n'),
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ],
+              ]),
+            ),
+            actions: [
+              if (problems.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    final text = problems
+                        .map((p) => '${p.title}${p.uploader != null ? ' — ${p.uploader}' : ''}\n${p.url}\n${reasonOf(p)}')
+                        .join('\n\n');
+                    await Clipboard.setData(ClipboardData(text: text));
+                    _snack(tr('Список скопирован'));
+                  },
+                  child: Text(tr('Скопировать список')),
+                ),
+              if (problems.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    final n = await BackupService.instance.resumeRestore();
+                    _snack(trf('В очереди скачивания: {0}', [n]));
+                  },
+                  child: Text(trf('Повторить ({0})', [problems.length])),
+                ),
+              if (report.pending == 0)
+                TextButton(
+                  onPressed: () {
+                    report.clear();
+                    Navigator.pop(dialogCtx);
+                  },
+                  child: Text(tr('Очистить отчёт')),
+                ),
+              TextButton(onPressed: () => Navigator.pop(dialogCtx), child: Text(tr('Закрыть'))),
+            ],
+          );
+        },
+      ),
     );
   }
 }

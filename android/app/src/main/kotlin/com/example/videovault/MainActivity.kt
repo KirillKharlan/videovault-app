@@ -15,6 +15,7 @@ import android.os.Build
 import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
@@ -31,9 +32,17 @@ class MainActivity : FlutterActivity() {
         const val ACTION_SKIP_PREV_BROADCAST = "com.videovault.ACTION_SKIP_PREV"
         const val ACTION_FORWARD_10_BROADCAST = "com.videovault.ACTION_FORWARD_10"
         const val ACTION_STOP_BROADCAST = "com.videovault.ACTION_STOP"
+        // Явные «играть» / «пауза» (уведомление и MediaSession) и перемотка с ползунка.
+        const val ACTION_PLAY_BROADCAST = "com.videovault.ACTION_PLAY"
+        const val ACTION_PAUSE_BROADCAST = "com.videovault.ACTION_PAUSE"
+        const val ACTION_SEEK_TO_BROADCAST = "com.videovault.ACTION_SEEK_TO"
+        const val EXTRA_SEEK_POSITION_MS = "positionMs"
 
         const val REQUEST_CODE_SAVE_FILE = 4201
         const val REQUEST_CODE_OPEN_FILE = 4202
+        // Резервная копия — небольшой JSON; больше этого размера выбирать нечего (скорее
+        // всего, выбрали видео по ошибке), и копировать такой файл в кэш не нужно.
+        const val MAX_PICKED_FILE_BYTES = 50L * 1024 * 1024
     }
 
     private val CHANNEL = "com.videovault/pip"
@@ -64,6 +73,10 @@ class MainActivity : FlutterActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_PLAY_PAUSE_BROADCAST -> pipChannel?.invokeMethod("pipAction_playPause", null)
+                ACTION_PLAY_BROADCAST -> pipChannel?.invokeMethod("pipAction_play", null)
+                ACTION_PAUSE_BROADCAST -> pipChannel?.invokeMethod("pipAction_pause", null)
+                ACTION_SEEK_TO_BROADCAST -> pipChannel?.invokeMethod(
+                    "pipAction_seekTo", intent?.getLongExtra(EXTRA_SEEK_POSITION_MS, 0L) ?: 0L)
                 ACTION_SKIP_NEXT_BROADCAST -> pipChannel?.invokeMethod("pipAction_skipNext", null)
                 ACTION_SKIP_PREV_BROADCAST -> pipChannel?.invokeMethod("pipAction_skipPrev", null)
                 ACTION_FORWARD_10_BROADCAST -> pipChannel?.invokeMethod("pipAction_forward10", null)
@@ -95,16 +108,21 @@ class MainActivity : FlutterActivity() {
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(ACTION_PLAY_PAUSE_BROADCAST)
+                addAction(ACTION_PLAY_BROADCAST)
+                addAction(ACTION_PAUSE_BROADCAST)
+                addAction(ACTION_SEEK_TO_BROADCAST)
                 addAction(ACTION_SKIP_NEXT_BROADCAST)
                 addAction(ACTION_SKIP_PREV_BROADCAST)
                 addAction(ACTION_FORWARD_10_BROADCAST)
                 addAction(ACTION_STOP_BROADCAST)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(actionReceiver, filter)
-            }
+            // До Android 13 обычный registerReceiver делает получатель доступным ДРУГИМ
+            // приложениям (любое могло бы послать com.videovault.ACTION_STOP и т.п.).
+            // ContextCompat закрывает его для чужих на всех версиях.
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, actionReceiver, filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             receiverRegistered = true
         }
 
@@ -160,17 +178,8 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
-                "startBackgroundService" -> {
-                    currentTitle = call.argument<String>("title") ?: currentTitle
-                    currentIsPlaying = call.argument<Boolean>("isPlaying") ?: true
-                    currentArtPath = call.argument<String>("artPath")
-                    call.argument<List<String>>("labels")?.let { currentLabels = ArrayList(it) }
-                    val intent = Intent(this, BackgroundPlaybackService::class.java).apply {
-                        putExtra(BackgroundPlaybackService.EXTRA_TITLE, currentTitle)
-                        putExtra(BackgroundPlaybackService.EXTRA_IS_PLAYING, currentIsPlaying)
-                        putExtra(BackgroundPlaybackService.EXTRA_ART_PATH, currentArtPath)
-                        putStringArrayListExtra(BackgroundPlaybackService.EXTRA_LABELS, currentLabels)
-                    }
+                "startBackgroundService", "updateBackgroundNotification" -> {
+                    val intent = backgroundServiceIntent(call)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
                     } else {
@@ -184,22 +193,9 @@ class MainActivity : FlutterActivity() {
                     startService(intent)
                     result.success(null)
                 }
-                "updateBackgroundNotification" -> {
-                    currentTitle = call.argument<String>("title") ?: currentTitle
-                    currentIsPlaying = call.argument<Boolean>("isPlaying") ?: currentIsPlaying
-                    currentArtPath = call.argument<String>("artPath")
-                    call.argument<List<String>>("labels")?.let { currentLabels = ArrayList(it) }
-                    val intent = Intent(this, BackgroundPlaybackService::class.java).apply {
-                        putExtra(BackgroundPlaybackService.EXTRA_TITLE, currentTitle)
-                        putExtra(BackgroundPlaybackService.EXTRA_IS_PLAYING, currentIsPlaying)
-                        putExtra(BackgroundPlaybackService.EXTRA_ART_PATH, currentArtPath)
-                        putStringArrayListExtra(BackgroundPlaybackService.EXTRA_LABELS, currentLabels)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
-                    }
+                "moveToBackground" -> {
+                    // Как кнопка «Домой»: приложение уходит на рабочий стол, но не закрывается.
+                    moveTaskToBack(true)
                     result.success(null)
                 }
                 "openFileWithPicker" -> {
@@ -247,6 +243,28 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /// Intent для BackgroundPlaybackService из аргументов вызова Flutter: название,
+    /// обложка, играет ли, подписи кнопок и позиция/длительность/скорость (для
+    /// ползунка прогресса в уведомлении).
+    private fun backgroundServiceIntent(call: MethodCall): Intent {
+        currentTitle = call.argument<String>("title") ?: currentTitle
+        currentIsPlaying = call.argument<Boolean>("isPlaying") ?: currentIsPlaying
+        currentArtPath = call.argument<String>("artPath")
+        call.argument<List<String>>("labels")?.let { currentLabels = ArrayList(it) }
+        val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+        val durationMs = call.argument<Number>("durationMs")?.toLong() ?: 0L
+        val speed = call.argument<Number>("speed")?.toFloat() ?: 1f
+        return Intent(this, BackgroundPlaybackService::class.java).apply {
+            putExtra(BackgroundPlaybackService.EXTRA_TITLE, currentTitle)
+            putExtra(BackgroundPlaybackService.EXTRA_IS_PLAYING, currentIsPlaying)
+            putExtra(BackgroundPlaybackService.EXTRA_ART_PATH, currentArtPath)
+            putExtra(BackgroundPlaybackService.EXTRA_POSITION_MS, positionMs)
+            putExtra(BackgroundPlaybackService.EXTRA_DURATION_MS, durationMs)
+            putExtra(BackgroundPlaybackService.EXTRA_SPEED, speed)
+            putStringArrayListExtra(BackgroundPlaybackService.EXTRA_LABELS, currentLabels)
         }
     }
 
@@ -361,11 +379,21 @@ class MainActivity : FlutterActivity() {
             // Потоковое копирование — файл не грузится в память целиком, что
             // важно для больших видео (в отличие от предыдущего подхода
             // через file_picker + bytes, который читал весь файл в RAM).
-            contentResolver.openOutputStream(destUri)?.use { output ->
+            // "wt": запись с обрезкой. С режимом по умолчанию часть провайдеров не усекает
+            // существующий файл, и после более короткой копии в конце оставался бы мусор
+            // от старой — JSON перестал бы читаться.
+            contentResolver.openOutputStream(destUri, "wt")?.use { output ->
                 FileInputStream(File(sourcePath)).use { input ->
                     input.copyTo(output, bufferSize = 1 shl 16) // 64KB буфер
                 }
             } ?: throw Exception("Не удалось открыть выбранное место для записи")
+            // Сверяем размер записанного с исходным (если провайдер его сообщает): облачные
+            // и сетевые хранилища иногда «успешно» пишут обрезанный файл.
+            val expected = File(sourcePath).length()
+            val written = querySize(destUri)
+            if (written != null && written > 0 && written != expected) {
+                throw Exception("записано $written байт из $expected")
+            }
             pendingResult.success(true)
         } catch (e: Exception) {
             pendingResult.error("WRITE_FAILED", "Не удалось сохранить файл: ${e.message}", null)
@@ -382,19 +410,40 @@ class MainActivity : FlutterActivity() {
             pending.success(null) // отмена — не ошибка
             return
         }
+        val dir = File(cacheDir, "imports").apply { mkdirs() }
+        val target = File(dir, "picked-file")
         try {
-            val dir = File(cacheDir, "imports").apply { mkdirs() }
-            val target = File(dir, "picked-file")
+            val tooBig = "Файл слишком большой для резервной копии"
+            // Размер известен заранее — отказываем до копирования, а не после того, как
+            // случайно выбранное многогигабайтное видео целиком окажется в кэше.
+            val declared = querySize(uri)
+            if (declared != null && declared > MAX_PICKED_FILE_BYTES) throw Exception(tooBig)
             contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output, bufferSize = 1 shl 16) }
+                target.outputStream().use { output ->
+                    // Размер мог быть неизвестен или неверен — считаем фактически скопированное.
+                    val buffer = ByteArray(1 shl 16)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_PICKED_FILE_BYTES) throw Exception(tooBig)
+                        output.write(buffer, 0, n)
+                    }
+                }
             } ?: throw Exception("Не удалось открыть выбранный файл")
-            if (target.length() > 50L * 1024 * 1024) {
-                target.delete()
-                throw Exception("Файл слишком большой для резервной копии")
-            }
             pending.success(target.absolutePath)
         } catch (e: Exception) {
+            target.delete()
             pending.error("READ_FAILED", e.message ?: e.toString(), null)
         }
+    }
+
+    /// Размер файла по content://-адресу или null, если провайдер его не сообщает.
+    private fun querySize(uri: Uri): Long? = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it >= 0 } else null }
+    } catch (e: Exception) {
+        null
     }
 }

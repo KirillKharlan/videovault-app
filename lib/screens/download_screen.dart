@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import '../api/api_client.dart';
+import '../models/video_info.dart';
 import '../models/database.dart';
 import '../services/download_manager.dart';
 import '../services/local_ytdlp_service.dart';

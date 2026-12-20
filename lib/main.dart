@@ -9,6 +9,8 @@ import 'screens/albums_screen.dart';
 import 'screens/download_screen.dart';
 import 'screens/download_queue_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/backup_service.dart';
+import 'services/url_utils.dart';
 import 'services/download_manager.dart';
 import 'services/local_ytdlp_service.dart';
 import 'services/settings_service.dart';
@@ -22,6 +24,7 @@ void main() async {
     statusBarIconBrightness: Brightness.light,
   ));
   await SettingsService.instance.load();
+  RestoreReport.instance.load(); // отчёт о скачивании после «Восстановить» (не ждём)
   await I18n.load();
   runApp(const VideoVaultApp());
 }
@@ -225,15 +228,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   void _listenForSharedUrls() {
     ReceiveSharingIntent.instance.getMediaStream().listen((values) {
       final url = values.firstOrNull?.path;
-      if (url != null && url.startsWith('http')) {
-        setState(() { _sharedUrl = url; _index = 2; });
+      if (url != null && isSafeWebUrl(url.trim())) {
+        setState(() { _sharedUrl = url.trim(); _index = 2; });
       }
     });
 
     ReceiveSharingIntent.instance.getInitialMedia().then((values) {
       final url = values.firstOrNull?.path;
-      if (url != null && url.startsWith('http')) {
-        setState(() { _sharedUrl = url; _index = 2; });
+      if (url != null && isSafeWebUrl(url.trim())) {
+        setState(() { _sharedUrl = url.trim(); _index = 2; });
       }
     });
   }

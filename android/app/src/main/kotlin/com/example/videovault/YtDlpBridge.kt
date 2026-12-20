@@ -58,8 +58,8 @@ class YtDlpBridge(
             }
             "info" -> {
                 val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
-                    result.error("ARGS", "Не указан url", null)
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Недопустимая ссылка (нужен http/https)", null)
                     return
                 }
                 runAsync(result) {
@@ -73,8 +73,8 @@ class YtDlpBridge(
             }
             "playlist" -> {
                 val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
-                    result.error("ARGS", "Не указан url", null)
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Недопустимая ссылка (нужен http/https)", null)
                     return
                 }
                 runAsync(result) {
@@ -94,7 +94,11 @@ class YtDlpBridge(
                 val sort = call.argument<String>("sort") ?: ""
                 val audioFormat = call.argument<String>("audioFormat") ?: ""
                 val keepOnFailure = call.argument<Boolean>("keepOnFailure") ?: false
-                if (url.isNullOrBlank() || outDir.isNullOrBlank() || id.isNullOrBlank() || format.isNullOrBlank()) {
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Недопустимая ссылка (нужен http/https)", null)
+                    return
+                }
+                if (outDir.isNullOrBlank() || id.isNullOrBlank() || format.isNullOrBlank()) {
                     result.error("ARGS", "Не хватает аргументов для скачивания", null)
                     return
                 }
@@ -115,6 +119,14 @@ class YtDlpBridge(
             }
             else -> result.notImplemented()
         }
+    }
+
+    /// Ссылка уходит в yt-dlp аргументом командной строки: всё, что не http(s)://, —
+    /// в том числе строка, начинающаяся с «-» (опция yt-dlp, например --exec), — отклоняем.
+    private fun isWebUrl(url: String): Boolean {
+        val u = url.trim()
+        return (u.startsWith("http://") || u.startsWith("https://")) && u.length <= 4096 &&
+            !u.any { it.isISOControl() || it.isWhitespace() }
     }
 
     private fun currentVersion(): String = try {

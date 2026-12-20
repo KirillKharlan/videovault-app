@@ -21,8 +21,7 @@ videovault-app/
 │   │   └── translations.dart      ← словарь `kTranslations`: исходная строка из кода → [русский, English, українська]
 │   ├── main.dart                  ← вход, тёмная тема (фиолетовый акцент), нижнее меню,
 │   │                                приём ссылок из «Поделиться» (receive_sharing_intent)
-│   ├── api/api_client.dart        ← HTTP к бэкенду. baseUrl захардкожен.
-│   │                                Классы: ApiClient, VideoInfo, TaskProgress, ApiException
+│   ├── models/video_info.dart     ← VideoInfo — метаданные видео от yt-dlp (раньше жил в api/api_client.dart, серверной части больше нет)
 │   ├── models/database.dart       ← sqflite (версия 6). Album, Video, SkipSegment, RepeatRange,
 │   │                                AppDatabase (синглтон), DBChangeNotifier, normalizeForSearch
 │   ├── services/
@@ -90,7 +89,7 @@ yt-dlp продолжает `.part`); упавшую загрузку можно
 yt-dlp внутри приложения — версия, зашитая в библиотеку на момент выпуска, поэтому он обновляется: при каждом входе в приложение (запуск и
 возврат из фона; не чаще раза в 20 мин и не во время скачивания; SnackBar сообщает о новой версии) и кнопкой в Настройках; `YtDlpBridge.updateYtDlp`
 вызывает `updateYoutubeDL` библиотеки через рефлексию, запасной вариант — `yt-dlp -U`. Свежему yt-dlp нужен Python ≥ 3.11 — подходит ли встроенный,
-видно по «после обновления». Серверный бэкенд (`videovault-backend`) приложением больше не используется; `api/api_client.dart` оставлен ради модели `VideoInfo`.
+видно по «после обновления». Серверный бэкенд (`videovault-backend`) приложением больше не используется; клиент `ApiClient` удалён, модель `VideoInfo` вынесена в `models/video_info.dart`.
 
 Android: зависимости `io.github.junkfood02.youtubedl-android:library` и `:ffmpeg` (версия `0.17.+`, см. `build.gradle.kts`), `minSdk ≥ 24`,
 только `arm64-v8a`, `useLegacyPackaging = true`, правила R8 в `android/app/proguard-rules.pro` (минификация сейчас выключена).
@@ -172,21 +171,12 @@ yt-dlp (английские), системные диалоги Android, наз
   скрытой вкладки не блокировал «назад» на остальных.
 - Ссылка из «Поделиться» переключает на страницу 2 с заполненным полем URL.
 
-## Бэкенд-API (api_client.dart)
+## Безопасность (см. SECURITY.md)
 
-`baseUrl = https://videovault-server.onrender.com`. Если адрес Render изменился, правь только здесь.
-
-| Метод | Таймаут | Назначение |
-|---|---|---|
-| `POST /api/info` | 90 с | метаданные: title, thumbnail, duration, uploader, platform, qualities, quality_sizes. `fetchInfo(url, refresh: true)` — мимо кэша сервера |
-| `POST /api/fetch` | 3 мин (до заголовков) | **основной путь**: сразу видео потоком (`video/mp4`) либо JSON `{mode:"task",task_id}` |
-| `POST /api/download` | 90 с | старт задачи, ответ `task_id` (запасной путь; также вызывается, если сервер старый и `/api/fetch` отвечает 404/405) |
-| `GET /api/progress/<id>` | 15 с | статус задачи |
-| `GET /api/file/<id>` | — | сам файл (`fileUrl`), качается через dio |
-| `GET /health` | 10 с | пинг/«разбудить» сервер |
-
-Таймаут 90 с нужен, потому что Render free засыпает, и первый запрос идёт 15–40 с.
-`quality` уходит строкой: `"best"` или число без `p` (`"720"`); бэкенд также понимает `mp3`/`audio`.
+- Ключ подписи релизов — из секретов GitHub / `android/key.properties`; смена ключа без потери данных — `tools/rotate-signing-key.*` (lineage).
+- Ссылки в yt-dlp: только `http(s)://` — `isSafeWebUrl` (`url_utils.dart`), `LocalYtdlpService._requireWebUrl`, `YtDlpBridge.isWebUrl`.
+- Обновление: только релизы `build-<N>` этого репозитория по HTTPS, файл `VideoVault-<N>.apk`, проверка SHA-256 (`UpdateService`).
+- Копия: `BackupService` (транзакция, безопасный разбор, отчёт `RestoreReport` в `restore_report.json`).
 
 ## Поток: скачивание
 
@@ -232,6 +222,14 @@ download_screen: кнопка «Скачать»
 раннему сигналу — `Activity.onUserLeaveHint` (Домой/недавние; канал `com.videovault/pip`, метод `userLeaveHint`), с поправкой позиции на
 прошедшее время и ~150 мс перекрытия, пока видео не заглушено. `hidden/paused` остаются запасным путём. Если вместо этого включился PiP —
 звук возвращается видео (`_onPipChanged`).
+**Аудиофокус (важно для «дырки» при сворачивании).** ExoPlayer видео держит аудиофокус (`handleAudioFocus=true` в `video_player_android`), а `just_audio.play()`
+по умолчанию сам его запрашивает — видео вставало на паузу раньше, чем аудиоплеер начинал звучать. Поэтому `AudioPlayer` создаётся с
+`handleAudioSessionActivation: false` (`_ensureAudio`), а фокус берётся/отдаётся вручную через `audio_session` (`_setAudioSessionActive`): берётся после передачи звука,
+отдаётся в `_stopAudioEngine` до того, как видео запросит свой. **Настройка «Сворачивать приложение сразу»** (`SettingsService.backgroundLeavesApp`):
+после «Свернуть, звук в фоне» плеер закрывается и вызывается `PlaybackManager.prepareLeaveApp()` + `PipService.moveToBackground()` (`moveTaskToBack`).
+**Ползунок/длительность в уведомлении:** `PipService.updateBackgroundNotification(positionMs, durationMs, speed)` → `BackgroundPlaybackService` (METADATA_KEY_DURATION,
+PlaybackState с позицией и скоростью, `ACTION_SEEK_TO` → broadcast → `pipAction_seekTo` → `PlaybackManager.seekTo`). Кнопки уведомления шлют явные
+`ACTION_PLAY`/`ACTION_PAUSE`; защёлка `_autoAdvancing` не даёт значку паузы мигать при автопереходе. Не проверено сборкой.
 **Управление из уведомления, с экрана блокировки и наушников.** `BackgroundPlaybackService` — это MediaSession (`androidx.media:media`) и
 уведомление в стиле медиаплеера: обложка (`artPath` = миниатюра видео), кнопки «предыдущее / пауза / следующее / стоп»; нажатия (в том числе
 с экрана блокировки и кнопок наушников/Bluetooth) уходят broadcast'ом в `MainActivity` → Flutter (`pipAction_*` → `PlaybackManager`:

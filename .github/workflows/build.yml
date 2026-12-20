@@ -29,6 +29,21 @@ jobs:
           channel: 'stable'
           cache: true
 
+      # Ключ подписи — из секретов репозитория (Settings → Secrets and variables → Actions).
+      # Без секретов сборка подписывается СТАРЫМ ОТКРЫТЫМ ключом из репозитория
+      # (переходный режим, см. SECURITY.md) — в логе будет предупреждение.
+      - name: Prepare signing key
+        env:
+          VV_KEYSTORE_BASE64: ${{ secrets.VV_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$VV_KEYSTORE_BASE64" ]; then
+            echo "$VV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "VV_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "Подпись: ключ из секретов GitHub"
+          else
+            echo "::warning::Секреты подписи не заданы — сборка подписана СТАРЫМ ОТКРЫТЫМ ключом из репозитория. См. SECURITY.md."
+          fi
+
       - name: Clean (сбрасывает возможный битый/неполный кэш пакетов с
               прошлого неудачного билда)
         run: flutter clean
@@ -37,6 +52,10 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
+        env:
+          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
+          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
+          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
         # --build-number растёт с каждым запуском (номер CI-рана) — иначе
         # versionCode всегда одинаковый и Android не предлагает обновление.
         # UPDATE_REPO и BUILD_NUMBER «вшиваются» в приложение: по ним оно
@@ -46,6 +65,32 @@ jobs:
           --build-number=${{ github.run_number }}
           --dart-define=UPDATE_REPO=${{ github.repository }}
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
+
+      # Смена ключа без потери данных: новый ключ + цепочка преемственности (lineage),
+      # подписанная старым. Android 9+ принимает такой APK как обновление поверх
+      # установленной сборки со старой подписью. lineage создаётся один раз скриптом
+      # tools/rotate-signing-key.* и хранится в секрете VV_LINEAGE_BASE64.
+      - name: Re-sign with key rotation lineage
+        env:
+          VV_LINEAGE_BASE64: ${{ secrets.VV_LINEAGE_BASE64 }}
+          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
+          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
+          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          if [ -n "$VV_LINEAGE_BASE64" ] && [ -n "$VV_KEYSTORE_FILE" ]; then
+            APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+            echo "$VV_LINEAGE_BASE64" | base64 -d > "$RUNNER_TEMP/lineage.bin"
+            "$APKSIGNER" sign \
+              --ks "$VV_KEYSTORE_FILE" --ks-key-alias "$VV_KEY_ALIAS" \
+              --ks-pass env:VV_KEYSTORE_PASSWORD --key-pass env:VV_KEY_PASSWORD \
+              --lineage "$RUNNER_TEMP/lineage.bin" \
+              --out "$RUNNER_TEMP/signed.apk" "$APK"
+            mv "$RUNNER_TEMP/signed.apk" "$APK"
+            "$APKSIGNER" verify --verbose --print-certs "$APK" | head -20
+          else
+            echo "::warning::Нет lineage (секрет VV_LINEAGE_BASE64) или нового ключа: APK не получит цепочку смены ключа."
+          fi
 
       - name: Upload APK as Artifact
         uses: actions/upload-artifact@v4
@@ -63,9 +108,10 @@ jobs:
           NOTES: ${{ github.event.head_commit.message }}
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk "VideoVault-$RUN.apk"
+          sha256sum "VideoVault-$RUN.apk" > "VideoVault-$RUN.apk.sha256"
           # повторный запуск того же рана (Re-run) не должен падать на уже существующем релизе
           gh release delete "build-$RUN" --repo "$REPO" --cleanup-tag --yes || true
-          gh release create "build-$RUN" "VideoVault-$RUN.apk" \
+          gh release create "build-$RUN" "VideoVault-$RUN.apk" "VideoVault-$RUN.apk.sha256" \
             --repo "$REPO" \
             --target "${{ github.sha }}" \
             --title "Сборка #$RUN" \

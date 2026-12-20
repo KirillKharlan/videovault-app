@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import '../services/url_utils.dart';
 import 'package:flutter/foundation.dart';
@@ -13,7 +14,32 @@ class DBChangeNotifier extends ChangeNotifier {
   DBChangeNotifier._internal();
   static final DBChangeNotifier instance = DBChangeNotifier._internal();
 
-  void bump() => notifyListeners();
+  int _suspended = 0;
+  bool _pending = false;
+
+  void bump() {
+    if (_suspended > 0) {
+      _pending = true; // отложено до конца batch()
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// Выполняет [body], не рассылая уведомления на каждое изменение, а один раз —
+  /// в конце. Нужен массовым операциям (восстановление из копии): иначе каждый
+  /// из сотен вызовов заставлял бы все списки целиком перечитывать базу.
+  Future<T> batch<T>(Future<T> Function() body) async {
+    _suspended++;
+    try {
+      return await body();
+    } finally {
+      _suspended--;
+      if (_suspended == 0 && _pending) {
+        _pending = false;
+        notifyListeners();
+      }
+    }
+  }
 }
 
 // ─── Models ──────────────────────────────────────────────────────────────────
@@ -335,6 +361,28 @@ class AppDatabase {
     return _db!;
   }
 
+  // ── Транзакция «всё или ничего» ───────────────────────────────────────
+  // Внутри runInTransaction методы, которые берут исполнитель через _exec, работают
+  // в одной транзакции (через значение зоны — их не нужно переписывать под параметр).
+  // Любой метод, не переведённый на _exec, внутри транзакции повис бы на блокировке БД,
+  // поэтому в транзакцию вызывать только методы из списка ниже.
+  static const Symbol _txnKey = #vvTransaction;
+
+  Future<DatabaseExecutor> get _exec async {
+    final t = Zone.current[_txnKey];
+    if (t is DatabaseExecutor) return t;
+    return db;
+  }
+
+  /// Выполняет [body] в одной транзакции: при ошибке откатывается всё. Допустимы только
+  /// getAlbums, insertAlbum, getAlbumVideoRows, addVideoToAlbumAt, getRangesForVideo,
+  /// createRange, getSkipsForVideo, createSkip, updateVideoLetterbox.
+  Future<T> runInTransaction<T>(Future<T> Function() body) async {
+    if (Zone.current[_txnKey] != null) return body(); // уже внутри транзакции
+    final d = await db;
+    return d.transaction<T>((txn) => Zone.current.fork(zoneValues: {_txnKey: txn}).run(body));
+  }
+
   Future<Database> _initDb() async {
     final path = join(await getDatabasesPath(), 'videovault.db');
     return openDatabase(
@@ -475,13 +523,13 @@ class AppDatabase {
   // ── Albums ─────────────────────────────────────────────────────────────
 
   Future<List<Album>> getAlbums() async {
-    final d = await db;
+    final d = await _exec;
     final rows = await d.query('albums', orderBy: 'created_at DESC');
     return rows.map(Album.fromMap).toList();
   }
 
   Future<int> insertAlbum(Album album) async {
-    final d = await db;
+    final d = await _exec;
     final id = await d.insert('albums', album.toMap());
     DBChangeNotifier.instance.bump();
     return id;
@@ -628,13 +676,13 @@ class AppDatabase {
 
   /// Все связи «альбом — видео» с позициями (для резервной копии).
   Future<List<Map<String, dynamic>>> getAlbumVideoRows() async {
-    final d = await db;
+    final d = await _exec;
     return d.query('album_videos', columns: ['album_id', 'video_id', 'position']);
   }
 
   /// Добавляет видео в альбом (если ещё не там) и, если задана, ставит позицию.
   Future<void> addVideoToAlbumAt(int albumId, int videoId, int? position) async {
-    final d = await db;
+    final d = await _exec;
     await d.insert(
         'album_videos',
         {'album_id': albumId, 'video_id': videoId, 'added_at': DateTime.now().millisecondsSinceEpoch},
@@ -701,7 +749,7 @@ class AppDatabase {
   /// настройка ни на что не влияет — они уже показываются в своём
   /// естественном формате.
   Future<void> updateVideoLetterbox(int id, bool letterboxLandscape) async {
-    final d = await db;
+    final d = await _exec;
     await d.update('videos', {'letterbox_landscape': letterboxLandscape ? 1 : 0},
         where: 'id = ?', whereArgs: [id]);
     DBChangeNotifier.instance.bump();
@@ -727,7 +775,7 @@ class AppDatabase {
   // ── Repeat ranges ─────────────────────────────────────────────────────
 
   Future<List<RepeatRange>> getRangesForVideo(int videoId) async {
-    final d = await db;
+    final d = await _exec;
     final rows = await d.query('repeat_ranges',
         where: 'video_id = ?', whereArgs: [videoId], orderBy: 'id ASC');
     return rows.map(RepeatRange.fromMap).toList();
@@ -737,14 +785,14 @@ class AppDatabase {
   // Без DBChangeNotifier.bump(): списки видео от пропусков не меняются.
 
   Future<List<SkipSegment>> getSkipsForVideo(int videoId) async {
-    final d = await db;
+    final d = await _exec;
     final rows = await d.query('video_skips',
         where: 'video_id = ?', whereArgs: [videoId], orderBy: 'start_ms ASC');
     return rows.map(SkipSegment.fromMap).toList();
   }
 
   Future<int> createSkip(SkipSegment skip) async {
-    final d = await db;
+    final d = await _exec;
     final map = skip.toMap()..remove('id');
     return d.insert('video_skips', map);
   }
@@ -762,16 +810,23 @@ class AppDatabase {
   }
 
   Future<int> createRange(RepeatRange range) async {
-    final d = await db;
     late int id;
-    await d.transaction((txn) async {
+    Future<void> body(DatabaseExecutor txn) async {
       if (range.isDefault) {
         await txn.update('repeat_ranges', {'is_default': 0},
             where: 'video_id = ?', whereArgs: [range.videoId]);
       }
       final map = range.toMap()..remove('id');
       id = await txn.insert('repeat_ranges', map);
-    });
+    }
+
+    final outer = Zone.current[_txnKey];
+    if (outer is DatabaseExecutor) {
+      await body(outer); // уже в транзакции восстановления — вложенную не открываем
+    } else {
+      final d = await db;
+      await d.transaction((txn) => body(txn));
+    }
     DBChangeNotifier.instance.bump();
     return id;
   }
