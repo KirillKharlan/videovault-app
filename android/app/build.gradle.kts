@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -22,9 +24,10 @@ android {
     // окружения (секреты GitHub Actions). Подробности и порядок смены ключа — SECURITY.md.
     //   key.properties: storeFile, storePassword, keyAlias, keyPassword
     //   окружение:      VV_KEYSTORE_FILE, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD
-    val keyProps = java.util.Properties().apply {
-        val f = rootProject.file("key.properties")
-        if (f.exists()) f.inputStream().use { load(it) }
+    val keyProps = Properties()
+    val keyPropsFile = rootProject.file("key.properties")
+    if (keyPropsFile.exists()) {
+        keyPropsFile.inputStream().use { keyProps.load(it) }
     }
     fun signingValue(prop: String, env: String): String? =
         keyProps.getProperty(prop) ?: System.getenv(env)
