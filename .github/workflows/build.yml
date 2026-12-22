@@ -29,20 +29,23 @@ jobs:
           channel: 'stable'
           cache: true
 
-      # Ключ подписи — из секретов репозитория (Settings → Secrets and variables → Actions).
-      # Без секретов сборка подписывается СТАРЫМ ОТКРЫТЫМ ключом из репозитория
-      # (переходный режим, см. SECURITY.md) — в логе будет предупреждение.
+      # Ключ подписи — только из секретов репозитория (Settings → Secrets and variables → Actions):
+      # VV_KEYSTORE_BASE64, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD. См. SECURITY.md.
+      # Без них релиз НЕ собирается: APK с другой подписью не установится поверх приложения.
       - name: Prepare signing key
         env:
           VV_KEYSTORE_BASE64: ${{ secrets.VV_KEYSTORE_BASE64 }}
+          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
+          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
+          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
         run: |
-          if [ -n "$VV_KEYSTORE_BASE64" ]; then
-            echo "$VV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "VV_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-            echo "Подпись: ключ из секретов GitHub"
-          else
-            echo "::warning::Секреты подписи не заданы — сборка подписана СТАРЫМ ОТКРЫТЫМ ключом из репозитория. См. SECURITY.md."
+          if [ -z "$VV_KEYSTORE_BASE64" ] || [ -z "$VV_KEYSTORE_PASSWORD" ] || [ -z "$VV_KEY_ALIAS" ] || [ -z "$VV_KEY_PASSWORD" ]; then
+            echo "::error::Не заданы секреты подписи (VV_KEYSTORE_BASE64, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD) — релиз не собираю. См. SECURITY.md."
+            exit 1
           fi
+          echo "$VV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "VV_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "Подпись: ключ из секретов GitHub"
 
       - name: Clean (сбрасывает возможный битый/неполный кэш пакетов с
               прошлого неудачного билда)
@@ -65,51 +68,6 @@ jobs:
           --build-number=${{ github.run_number }}
           --dart-define=UPDATE_REPO=${{ github.repository }}
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
-
-      # Смена ключа без потери данных: новый ключ + цепочка преемственности (lineage),
-      # подписанная старым. Android 9+ принимает такой APK как обновление поверх
-      # установленной сборки со старой подписью. lineage создаётся один раз скриптом
-      # tools/rotate-signing-key.* и хранится в секрете VV_LINEAGE_BASE64.
-      - name: Re-sign with key rotation lineage
-        env:
-          VV_LINEAGE_BASE64: ${{ secrets.VV_LINEAGE_BASE64 }}
-          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
-          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
-          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
-        run: |
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          if [ -n "$VV_LINEAGE_BASE64" ] && [ -n "$VV_KEYSTORE_FILE" ]; then
-            APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-            echo "$VV_LINEAGE_BASE64" | base64 -d > "$RUNNER_TEMP/lineage.bin"
-            # Правила цепочки смены ключа (apksigner): старые схемы подписи (v1/v2) подписывает
-            # САМЫЙ СТАРЫЙ ключ, а схему v3 — новый, и именно в v3 лежит цепочка преемственности
-            # (Android 9+ читает v3 и принимает обновление поверх сборки со старым ключом).
-            # Поэтому первым подписантом идёт старый ключ из репозитория (он публичный, и для
-            # v1/v2 это допустимо), вторым (--next-signer) — новый из секретов.
-            # Устройства Android 7–8 читают только v1/v2, то есть старый ключ: они и дальше
-            # обновляются, но сменить ключ у них нельзя.
-            # Когда все устройства обновятся, этот шаг убирают, и APK подписывается только новым
-            # ключом (SECURITY.md, шаг 8).
-            OLD_KS=android/keystore/videovault.keystore
-            [ -f "$OLD_KS" ] || { echo "::error::Нет $OLD_KS — без старого ключа цепочку смены ключа не применить"; exit 1; }
-            "$APKSIGNER" sign \
-              --ks "$OLD_KS" --ks-key-alias videovault \
-              --ks-pass pass:videovault123 --key-pass pass:videovault123 \
-              --next-signer \
-              --ks "$VV_KEYSTORE_FILE" --ks-key-alias "$VV_KEY_ALIAS" \
-              --ks-pass env:VV_KEYSTORE_PASSWORD --key-pass env:VV_KEY_PASSWORD \
-              --lineage "$RUNNER_TEMP/lineage.bin" \
-              --out "$RUNNER_TEMP/signed.apk" "$APK"
-            mv "$RUNNER_TEMP/signed.apk" "$APK"
-            "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/verify.txt"
-            head -30 "$RUNNER_TEMP/verify.txt"
-            # Без подписи v3 цепочка смены ключа не работает — лучше упасть здесь, чем выпустить
-            # обновление, которое телефон не установит.
-            grep -Eq "Verified using v3 scheme.*: true" "$RUNNER_TEMP/verify.txt" \
-              || { echo "::error::В APK нет подписи v3 — цепочка смены ключа не применена"; exit 1; }
-          else
-            echo "::warning::Нет lineage (секрет VV_LINEAGE_BASE64) или нового ключа: APK не получит цепочку смены ключа."
-          fi
 
       - name: Upload APK as Artifact
         uses: actions/upload-artifact@v4
