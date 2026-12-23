@@ -67,7 +67,6 @@ videovault-app/
 │       ├── DownloadServiceBridge.kt   ← канал `com.videovault/dlservice`: start/stop, событие `cancel` из уведомления
 │       ├── YtDlpBridge.kt             ← мост к youtubedl-android (Python+yt-dlp+ffmpeg внутри APK); ВЕСЬ код, трогающий API библиотеки
 │       └── BackgroundPlaybackService.kt ← foreground-сервис фонового звука (PARTIAL_WAKE_LOCK)
-├── android/keystore/videovault.keystore ← постоянный ключ подписи (см. «Сборка»)
 ├── .github/workflows/build.yml        ← CI: сборка APK
 ├── pubspec.yaml
 └── claude/claude.md, PROJECT_MAP_APP.md, README.md
@@ -102,7 +101,7 @@ CI (`.github/workflows/build.yml`) после удачной сборки пуб
 `GET https://api.github.com/repos/<repo>/releases/latest`, номер сборки берёт из тега (`build-123` → 123); новее установленной —
 скачивает APK (dio) в `cache/updates/`, проверяет размер и вызывает `AppUpdater.install` → системный установщик. Первый раз Android
 просит разрешить этому приложению «установку неизвестных приложений» (`REQUEST_INSTALL_PACKAGES`), потом установка проходит поверх
-(подпись та же — постоянный keystore). В локальных сборках (без dart-define) проверка отключена. **Репозиторий должен быть публичным**:
+(подпись та же — постоянный ключ из секретов GitHub). В локальных сборках (без dart-define) проверка отключена. **Репозиторий должен быть публичным**:
 релизы читаются без токена. Права `contents: write` для workflow заданы в самом файле; если организация запрещает — включить
 Settings → Actions → General → Workflow permissions → Read and write.
 
@@ -173,7 +172,7 @@ yt-dlp (английские), системные диалоги Android, наз
 
 ## Безопасность (см. SECURITY.md)
 
-- Ключ подписи релизов — из секретов GitHub / `android/key.properties`; смена ключа без потери данных — `tools/rotate-signing-key.*` (lineage).
+- Ключ подписи релизов — только из секретов GitHub / `android/key.properties`; старый публичный ключ удалён (SECURITY.md).
 - Ссылки в yt-dlp: только `http(s)://` — `isSafeWebUrl` (`url_utils.dart`), `LocalYtdlpService._requireWebUrl`, `YtDlpBridge.isWebUrl`.
 - Обновление: только релизы `build-<N>` этого репозитория по HTTPS, файл `VideoVault-<N>.apk`, проверка SHA-256 (`UpdateService`).
 - Копия: `BackupService` (транзакция, безопасный разбор, отчёт `RestoreReport` в `restore_report.json`).
@@ -258,9 +257,7 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 - CI: `.github/workflows/build.yml` — на push в `master` или вручную. Java 17 (zulu), Flutter stable,
   `flutter clean` → `pub get` → `flutter build apk --release --build-number=${{ github.run_number }}`.
   APK выкладывается артефактом `VideoVault-APK`. `run_number` растёт, поэтому Android предлагает обновление.
-- Подпись: постоянный `android/keystore/videovault.keystore` лежит в репозитории намеренно, release-сборка
-  подписывается им (через `signingConfigs.getByName("debug")` в `build.gradle.kts`). Благодаря этому APK
-  из разных сборок ставятся поверх друг друга. Для публикации в магазин нужен отдельный ключ.
+- Подпись: ключ из секретов GitHub (`VV_KEYSTORE_*`) или `android/key.properties`; без секретов CI релиз не собирает. Порядок и история — `SECURITY.md`.
 - Локально: `flutter pub get` → `flutter build apk --release`
   (результат: `build/app/outputs/flutter-apk/app-release.apk`).
 - Claude собрать проект не может: ошибки сборки присылает владелец логом.
@@ -299,3 +296,6 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 - Превью для скачанных видео берётся с сервера YouTube; `flutter_video_thumbnail_plus` — только для импорта из галереи.
 - Не реализовано: скачивание плейлиста, субтитры, вкладка-ярлык последнего альбома
   (в этой базе нет `album_shortcut_service.dart`).
+
+## Встроенный YouTube (`screens/youtube_browser_screen.dart`)
+Браузер на `webview_flutter` + шторка выбора альбома/качества → `DownloadManager.enqueue`. Чистая ссылка — `canonicalYoutubeVideoUrl` (`url_utils.dart`). Подробности — `claude/claude.md`.

@@ -6,6 +6,7 @@ import '../services/download_manager.dart';
 import '../services/local_ytdlp_service.dart';
 import '../services/settings_service.dart';
 import '../widgets/safe_bottom_sheet.dart';
+import 'youtube_browser_screen.dart';
 import '../i18n/i18n.dart';
 
 class DownloadScreen extends StatefulWidget {
@@ -509,6 +510,14 @@ class _DownloadScreenState extends State<DownloadScreen> {
                   onSubmitted: (_) => _download(),
                 )),
               ]),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const YoutubeBrowserScreen())),
+                icon: const Icon(Icons.ondemand_video_outlined, size: 18),
+                label: Text(tr('Найти видео на YouTube')),
+                style: TextButton.styleFrom(foregroundColor: purple),
+              ),
             ]),
 
             // Опции

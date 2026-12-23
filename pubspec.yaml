@@ -30,6 +30,8 @@ dependencies:
   audio_session: any
   # SHA-256 скачанного обновления (UpdateService); версию подбирает pub
   crypto: any
+  # Встроенный браузер YouTube (экран «Найти видео на YouTube»); версию подбирает pub
+  webview_flutter: any
   chewie: ^1.8.1                   # красивый UI поверх video_player
 
   # Хранение файлов
