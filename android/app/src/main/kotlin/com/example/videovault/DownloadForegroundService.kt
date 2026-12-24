@@ -43,7 +43,7 @@ class DownloadForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var cancelLabel = "Отменить"
+    private var cancelLabel = "Cancel"
 
     override fun onCreate() {
         super.onCreate()
@@ -132,9 +132,9 @@ class DownloadForegroundService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "Загрузки", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID, getString(R.string.downloads_channel_name), NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Прогресс скачивания видео"
+                description = getString(R.string.downloads_channel_description)
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }

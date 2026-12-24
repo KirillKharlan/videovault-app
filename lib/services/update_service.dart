@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -23,12 +24,15 @@ class UpdateInfo {
   final String apkUrl;
   final int size;
   final String notes;
+  /// SHA-256 файла (hex), если GitHub его сообщил (поле `digest` у файла релиза).
+  final String? sha256;
   const UpdateInfo({
     required this.build,
     required this.tag,
     required this.apkUrl,
     required this.size,
     required this.notes,
+    this.sha256,
   });
 }
 
@@ -80,7 +84,8 @@ class UpdateService extends ChangeNotifier {
       );
       final data = resp.data ?? const <String, dynamic>{};
       final tag = (data['tag_name'] ?? '').toString();
-      final m = RegExp(r'(\d+)$').firstMatch(tag);
+      // Только релизы в формате нашего CI: build-<номер>. Всё прочее не наше.
+      final m = RegExp(r'^build-(\d{1,9})$').firstMatch(tag);
       final build = m == null ? 0 : int.parse(m.group(1)!);
       if (build <= currentBuild) {
         available = null;
@@ -91,7 +96,8 @@ class UpdateService extends ChangeNotifier {
       final assets = data['assets'];
       if (assets is List) {
         for (final a in assets) {
-          if (a is Map && (a['name'] ?? '').toString().toLowerCase().endsWith('.apk')) {
+          // Ровно тот файл, который выкладывает CI: VideoVault-<номер сборки>.apk.
+          if (a is Map && (a['name'] ?? '').toString() == 'VideoVault-$build.apk') {
             apk = a.cast<String, dynamic>();
             break;
           }
@@ -100,12 +106,22 @@ class UpdateService extends ChangeNotifier {
       if (apk == null || apk['browser_download_url'] == null) {
         throw Exception(trf('В релизе {0} нет APK-файла', [tag]));
       }
+      final apkUrl = apk['browser_download_url'].toString();
+      // Скачиваем только с релизов этого репозитория по HTTPS — а не по любой ссылке,
+      // которая окажется в ответе.
+      final allowedPrefix = 'https://github.com/$repo/releases/download/'.toLowerCase();
+      if (!apkUrl.toLowerCase().startsWith(allowedPrefix)) {
+        throw Exception(tr('Ссылка на обновление ведёт не на релизы репозитория — отказываюсь качать'));
+      }
+      final digest = (apk['digest'] ?? '').toString().toLowerCase();
+      final sha = RegExp(r'^sha256:([0-9a-f]{64})$').firstMatch(digest)?.group(1);
       available = UpdateInfo(
         build: build,
         tag: tag,
-        apkUrl: apk['browser_download_url'].toString(),
+        apkUrl: apkUrl,
         size: (apk['size'] as num?)?.toInt() ?? 0,
         notes: (data['body'] ?? '').toString().trim(),
+        sha256: sha,
       );
       _set(UpdateStatus.available);
     } on DioException catch (e) {
@@ -139,7 +155,7 @@ class UpdateService extends ChangeNotifier {
       progress = 0;
       _set(UpdateStatus.downloading);
       var lastPercent = -1;
-      await _dio.download(
+      final response = await _dio.download(
         info.apkUrl,
         path,
         onReceiveProgress: (received, total) {
@@ -154,12 +170,32 @@ class UpdateService extends ChangeNotifier {
         },
       );
 
+      // Перенаправления GitHub ведут на его CDN, но только по HTTPS.
+      if (response.realUri.scheme != 'https') {
+        try {
+          await File(path).delete();
+        } catch (_) {}
+        throw Exception(tr('Обновление пришло по незащищённому соединению — отменено'));
+      }
       final length = await File(path).length();
       if (info.size > 0 && length != info.size) {
         try {
           await File(path).delete();
         } catch (_) {}
         throw Exception(trf('Файл скачался не полностью ({0} из {1} байт). Попробуйте ещё раз', [length, info.size]));
+      }
+      // Контрольная сумма, которую GitHub считает сам при загрузке файла в релиз: ловит
+      // повреждённую или подменённую по дороге (CDN, прокси) загрузку. Подпись APK
+      // дополнительно проверит сам Android при установке.
+      final expected = info.sha256;
+      if (expected != null) {
+        final actual = (await sha256.bind(File(path).openRead()).first).toString();
+        if (actual != expected) {
+          try {
+            await File(path).delete();
+          } catch (_) {}
+          throw Exception(tr('Контрольная сумма обновления не совпала — файл не установлен'));
+        }
       }
       _apkPath = path;
       await install();

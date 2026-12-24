@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тексты нативной части (каналы уведомлений видны в системных настройках уведомлений). -->
+<resources>
+    <string name="playback_channel_name">Video playback</string>
+    <string name="playback_channel_description">Background audio playback notification</string>
+    <string name="downloads_channel_name">Downloads</string>
+    <string name="downloads_channel_description">Video download progress</string>
+</resources>

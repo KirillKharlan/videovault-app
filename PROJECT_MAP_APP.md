@@ -17,12 +17,11 @@ Android-приложение: скачивает видео по ссылке (Y
 videovault-app/
 ├── lib/
 │   ├── i18n/
-│   │   ├── i18n.dart              ← язык интерфейса: `I18n` (ru/en/uk, выбор хранится в SharedPreferences `language`), функции `tr()` и `trf()`
+│   │   ├── i18n.dart              ← язык интерфейса: `I18n` (en/uk; русский как язык интерфейса убран; выбор хранится в SharedPreferences `language`, без выбора — язык системы: uk или en), функции `tr()` и `trf()`
 │   │   └── translations.dart      ← словарь `kTranslations`: исходная строка из кода → [русский, English, українська]
 │   ├── main.dart                  ← вход, тёмная тема (фиолетовый акцент), нижнее меню,
 │   │                                приём ссылок из «Поделиться» (receive_sharing_intent)
-│   ├── api/api_client.dart        ← HTTP к бэкенду. baseUrl захардкожен.
-│   │                                Классы: ApiClient, VideoInfo, TaskProgress, ApiException
+│   ├── models/video_info.dart     ← VideoInfo — метаданные видео от yt-dlp (раньше жил в api/api_client.dart, серверной части больше нет)
 │   ├── models/database.dart       ← sqflite (версия 6). Album, Video, SkipSegment, RepeatRange,
 │   │                                AppDatabase (синглтон), DBChangeNotifier, normalizeForSearch
 │   ├── services/
@@ -68,7 +67,6 @@ videovault-app/
 │       ├── DownloadServiceBridge.kt   ← канал `com.videovault/dlservice`: start/stop, событие `cancel` из уведомления
 │       ├── YtDlpBridge.kt             ← мост к youtubedl-android (Python+yt-dlp+ffmpeg внутри APK); ВЕСЬ код, трогающий API библиотеки
 │       └── BackgroundPlaybackService.kt ← foreground-сервис фонового звука (PARTIAL_WAKE_LOCK)
-├── android/keystore/videovault.keystore ← постоянный ключ подписи (см. «Сборка»)
 ├── .github/workflows/build.yml        ← CI: сборка APK
 ├── pubspec.yaml
 └── claude/claude.md, PROJECT_MAP_APP.md, README.md
@@ -90,7 +88,7 @@ yt-dlp продолжает `.part`); упавшую загрузку можно
 yt-dlp внутри приложения — версия, зашитая в библиотеку на момент выпуска, поэтому он обновляется: при каждом входе в приложение (запуск и
 возврат из фона; не чаще раза в 20 мин и не во время скачивания; SnackBar сообщает о новой версии) и кнопкой в Настройках; `YtDlpBridge.updateYtDlp`
 вызывает `updateYoutubeDL` библиотеки через рефлексию, запасной вариант — `yt-dlp -U`. Свежему yt-dlp нужен Python ≥ 3.11 — подходит ли встроенный,
-видно по «после обновления». Серверный бэкенд (`videovault-backend`) приложением больше не используется; `api/api_client.dart` оставлен ради модели `VideoInfo`.
+видно по «после обновления». Серверный бэкенд (`videovault-backend`) приложением больше не используется; клиент `ApiClient` удалён, модель `VideoInfo` вынесена в `models/video_info.dart`.
 
 Android: зависимости `io.github.junkfood02.youtubedl-android:library` и `:ffmpeg` (версия `0.17.+`, см. `build.gradle.kts`), `minSdk ≥ 24`,
 только `arm64-v8a`, `useLegacyPackaging = true`, правила R8 в `android/app/proguard-rules.pro` (минификация сейчас выключена).
@@ -103,7 +101,7 @@ CI (`.github/workflows/build.yml`) после удачной сборки пуб
 `GET https://api.github.com/repos/<repo>/releases/latest`, номер сборки берёт из тега (`build-123` → 123); новее установленной —
 скачивает APK (dio) в `cache/updates/`, проверяет размер и вызывает `AppUpdater.install` → системный установщик. Первый раз Android
 просит разрешить этому приложению «установку неизвестных приложений» (`REQUEST_INSTALL_PACKAGES`), потом установка проходит поверх
-(подпись та же — постоянный keystore). В локальных сборках (без dart-define) проверка отключена. **Репозиторий должен быть публичным**:
+(подпись та же — постоянный ключ из секретов GitHub). В локальных сборках (без dart-define) проверка отключена. **Репозиторий должен быть публичным**:
 релизы читаются без токена. Права `contents: write` для workflow заданы в самом файле; если организация запрещает — включить
 Settings → Actions → General → Workflow permissions → Read and write.
 
@@ -172,21 +170,12 @@ yt-dlp (английские), системные диалоги Android, наз
   скрытой вкладки не блокировал «назад» на остальных.
 - Ссылка из «Поделиться» переключает на страницу 2 с заполненным полем URL.
 
-## Бэкенд-API (api_client.dart)
+## Безопасность (см. SECURITY.md)
 
-`baseUrl = https://videovault-server.onrender.com`. Если адрес Render изменился, правь только здесь.
-
-| Метод | Таймаут | Назначение |
-|---|---|---|
-| `POST /api/info` | 90 с | метаданные: title, thumbnail, duration, uploader, platform, qualities, quality_sizes. `fetchInfo(url, refresh: true)` — мимо кэша сервера |
-| `POST /api/fetch` | 3 мин (до заголовков) | **основной путь**: сразу видео потоком (`video/mp4`) либо JSON `{mode:"task",task_id}` |
-| `POST /api/download` | 90 с | старт задачи, ответ `task_id` (запасной путь; также вызывается, если сервер старый и `/api/fetch` отвечает 404/405) |
-| `GET /api/progress/<id>` | 15 с | статус задачи |
-| `GET /api/file/<id>` | — | сам файл (`fileUrl`), качается через dio |
-| `GET /health` | 10 с | пинг/«разбудить» сервер |
-
-Таймаут 90 с нужен, потому что Render free засыпает, и первый запрос идёт 15–40 с.
-`quality` уходит строкой: `"best"` или число без `p` (`"720"`); бэкенд также понимает `mp3`/`audio`.
+- Ключ подписи релизов — только из секретов GitHub / `android/key.properties`; старый публичный ключ удалён (SECURITY.md).
+- Ссылки в yt-dlp: только `http(s)://` — `isSafeWebUrl` (`url_utils.dart`), `LocalYtdlpService._requireWebUrl`, `YtDlpBridge.isWebUrl`.
+- Обновление: только релизы `build-<N>` этого репозитория по HTTPS, файл `VideoVault-<N>.apk`, проверка SHA-256 (`UpdateService`).
+- Копия: `BackupService` (транзакция, безопасный разбор, отчёт `RestoreReport` в `restore_report.json`).
 
 ## Поток: скачивание
 
@@ -232,6 +221,14 @@ download_screen: кнопка «Скачать»
 раннему сигналу — `Activity.onUserLeaveHint` (Домой/недавние; канал `com.videovault/pip`, метод `userLeaveHint`), с поправкой позиции на
 прошедшее время и ~150 мс перекрытия, пока видео не заглушено. `hidden/paused` остаются запасным путём. Если вместо этого включился PiP —
 звук возвращается видео (`_onPipChanged`).
+**Аудиофокус (важно для «дырки» при сворачивании).** ExoPlayer видео держит аудиофокус (`handleAudioFocus=true` в `video_player_android`), а `just_audio.play()`
+по умолчанию сам его запрашивает — видео вставало на паузу раньше, чем аудиоплеер начинал звучать. Поэтому `AudioPlayer` создаётся с
+`handleAudioSessionActivation: false` (`_ensureAudio`), а фокус берётся/отдаётся вручную через `audio_session` (`_setAudioSessionActive`): берётся после передачи звука,
+отдаётся в `_stopAudioEngine` до того, как видео запросит свой. **Настройка «Сворачивать приложение сразу»** (`SettingsService.backgroundLeavesApp`):
+после «Свернуть, звук в фоне» плеер закрывается и вызывается `PlaybackManager.prepareLeaveApp()` + `PipService.moveToBackground()` (`moveTaskToBack`).
+**Ползунок/длительность в уведомлении:** `PipService.updateBackgroundNotification(positionMs, durationMs, speed)` → `BackgroundPlaybackService` (METADATA_KEY_DURATION,
+PlaybackState с позицией и скоростью, `ACTION_SEEK_TO` → broadcast → `pipAction_seekTo` → `PlaybackManager.seekTo`). Кнопки уведомления шлют явные
+`ACTION_PLAY`/`ACTION_PAUSE`; защёлка `_autoAdvancing` не даёт значку паузы мигать при автопереходе. Не проверено сборкой.
 **Управление из уведомления, с экрана блокировки и наушников.** `BackgroundPlaybackService` — это MediaSession (`androidx.media:media`) и
 уведомление в стиле медиаплеера: обложка (`artPath` = миниатюра видео), кнопки «предыдущее / пауза / следующее / стоп»; нажатия (в том числе
 с экрана блокировки и кнопок наушников/Bluetooth) уходят broadcast'ом в `MainActivity` → Flutter (`pipAction_*` → `PlaybackManager`:
@@ -260,9 +257,7 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 - CI: `.github/workflows/build.yml` — на push в `master` или вручную. Java 17 (zulu), Flutter stable,
   `flutter clean` → `pub get` → `flutter build apk --release --build-number=${{ github.run_number }}`.
   APK выкладывается артефактом `VideoVault-APK`. `run_number` растёт, поэтому Android предлагает обновление.
-- Подпись: постоянный `android/keystore/videovault.keystore` лежит в репозитории намеренно, release-сборка
-  подписывается им (через `signingConfigs.getByName("debug")` в `build.gradle.kts`). Благодаря этому APK
-  из разных сборок ставятся поверх друг друга. Для публикации в магазин нужен отдельный ключ.
+- Подпись: ключ из секретов GitHub (`VV_KEYSTORE_*`) или `android/key.properties`; без секретов CI релиз не собирает. Порядок и история — `SECURITY.md`.
 - Локально: `flutter pub get` → `flutter build apk --release`
   (результат: `build/app/outputs/flutter-apk/app-release.apk`).
 - Claude собрать проект не может: ошибки сборки присылает владелец логом.
@@ -301,3 +296,6 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 - Превью для скачанных видео берётся с сервера YouTube; `flutter_video_thumbnail_plus` — только для импорта из галереи.
 - Не реализовано: скачивание плейлиста, субтитры, вкладка-ярлык последнего альбома
   (в этой базе нет `album_shortcut_service.dart`).
+
+## Встроенный YouTube (`screens/youtube_browser_screen.dart`)
+Браузер на `webview_flutter` + шторка выбора альбома/качества → `DownloadManager.enqueue`. Чистая ссылка — `canonicalYoutubeVideoUrl` (`url_utils.dart`). Подробности — `claude/claude.md`.

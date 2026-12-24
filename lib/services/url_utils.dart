@@ -38,3 +38,39 @@ String normalizeVideoUrl(String raw) {
   }
   return '$host$path${query.isEmpty ? '' : '?$query'}'.toLowerCase();
 }
+
+/// Принимаем только обычные веб-ссылки (http/https с адресом сайта). Всё остальное —
+/// `file://`, `content://`, ключи командной строки вроде `--exec=…` — не должно
+/// доходить до yt-dlp: ссылка передаётся ему аргументом, и строка, начинающаяся с «-»,
+/// была бы принята за опцию. Проверяется и в Dart, и в нативном мосте.
+bool isSafeWebUrl(String url) {
+  if (url.isEmpty || url.length > 4096) return false;
+  // В настоящей ссылке нет пробелов и управляющих символов (пробелы по краям обрезают вызывающие).
+  if (RegExp(r'[\s\x00-\x1F]').hasMatch(url)) return false;
+  final u = Uri.tryParse(url);
+  if (u == null || !u.hasAuthority || u.host.isEmpty) return false;
+  return u.scheme == 'http' || u.scheme == 'https';
+}
+
+/// Чистая ссылка на ОДНО видео YouTube по адресу открытой страницы (в том числе мобильной
+/// m.youtube.com и music.youtube.com): watch?v=ID, /shorts/ID, /live/ID, /embed/ID, youtu.be/ID.
+/// Плейлист (list=), время (t=), источник перехода и прочие параметры отбрасываются — иначе
+/// yt-dlp принял бы ссылку за плейлист. Если страница — не видео (лента, поиск), возвращает null.
+String? canonicalYoutubeVideoUrl(String url) {
+  final u = Uri.tryParse(url.trim());
+  if (u == null || (u.scheme != 'http' && u.scheme != 'https')) return null;
+  final host = u.host.toLowerCase();
+  final seg = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  String? id;
+  if (host == 'youtu.be') {
+    if (seg.isNotEmpty) id = seg.first;
+  } else if (host == 'youtube.com' || host.endsWith('.youtube.com')) {
+    if (seg.isNotEmpty && seg.first == 'watch') {
+      id = u.queryParameters['v'];
+    } else if (seg.length >= 2 && const {'shorts', 'live', 'embed', 'v'}.contains(seg.first)) {
+      id = seg[1];
+    }
+  }
+  if (id == null || !RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)) return null;
+  return 'https://www.youtube.com/watch?v=$id';
+}

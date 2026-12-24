@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -15,19 +17,34 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    // Постоянный keystore (android/keystore/videovault.keystore, закоммичен в репо).
-    // Раньше здесь неявно использовался debug-конфиг по умолчанию — на GitHub
-    // Actions он создаётся заново на каждом раннере => разная подпись каждой
-    // сборки => Android требует полного удаления вместо обновления поверх.
-    // Переопределяем "debug" конфиг на наш зафиксированный файл — release
-    // builds уже ссылаются на signingConfigs.getByName("debug"), так что
-    // больше ничего менять не нужно.
+    // ── Подпись релиза ──────────────────────────────────────────────────────
+    // Ключ подписи НЕ должен лежать в репозитории: он публичный, а Android принимает
+    // любой APK с тем же ключом как обновление VideoVault (со всеми его данными).
+    // Ключ берётся из android/key.properties (локально, в .gitignore) или из переменных
+    // окружения (секреты GitHub Actions). Подробности — SECURITY.md.
+    //   key.properties: storeFile, storePassword, keyAlias, keyPassword
+    //   окружение:      VV_KEYSTORE_FILE, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD
+    val keyProps = Properties()
+    val keyPropsFile = rootProject.file("key.properties")
+    if (keyPropsFile.exists()) {
+        keyPropsFile.inputStream().use { keyProps.load(it) }
+    }
+    fun signingValue(prop: String, env: String): String? =
+        keyProps.getProperty(prop) ?: System.getenv(env)
+
+    val releaseStorePath = signingValue("storeFile", "VV_KEYSTORE_FILE")
+
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("../keystore/videovault.keystore")
-            storePassword = "videovault123"
-            keyAlias = "videovault"
-            keyPassword = "videovault123"
+        if (releaseStorePath != null) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = signingValue("storePassword", "VV_KEYSTORE_PASSWORD")
+                    ?: error("Не задан пароль хранилища ключа (VV_KEYSTORE_PASSWORD / storePassword)")
+                keyAlias = signingValue("keyAlias", "VV_KEY_ALIAS")
+                    ?: error("Не задан алиас ключа (VV_KEY_ALIAS / keyAlias)")
+                keyPassword = signingValue("keyPassword", "VV_KEY_PASSWORD")
+                    ?: error("Не задан пароль ключа (VV_KEY_PASSWORD / keyPassword)")
+            }
         }
     }
 
@@ -61,9 +78,15 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Свой ключ (секреты/key.properties); без него — обычный debug-ключ, чтобы работал
+            // `flutter run --release`. Такой APK НЕ обновит установленное приложение
+            // (подпись другая) — релизы собирает CI с ключом из секретов.
+            signingConfig = if (releaseStorePath != null) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn("Релиз подписан debug-ключом: он не подойдёт для обновления. См. SECURITY.md.")
+                signingConfigs.getByName("debug")
+            }
             // R8 (минификация/обфускация) выключен: с ним youtubedl-android падал при
             // инициализации (ExceptionInInitializerError, классы вида "y6.e"). Размер
             // APK немного вырастет. Вернуть минификацию можно, когда будет ясно,

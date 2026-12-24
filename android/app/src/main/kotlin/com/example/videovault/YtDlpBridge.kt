@@ -58,8 +58,8 @@ class YtDlpBridge(
             }
             "info" -> {
                 val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
-                    result.error("ARGS", "Не указан url", null)
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Invalid link (http/https required)", null)
                     return
                 }
                 runAsync(result) {
@@ -73,8 +73,8 @@ class YtDlpBridge(
             }
             "playlist" -> {
                 val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
-                    result.error("ARGS", "Не указан url", null)
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Invalid link (http/https required)", null)
                     return
                 }
                 runAsync(result) {
@@ -94,8 +94,12 @@ class YtDlpBridge(
                 val sort = call.argument<String>("sort") ?: ""
                 val audioFormat = call.argument<String>("audioFormat") ?: ""
                 val keepOnFailure = call.argument<Boolean>("keepOnFailure") ?: false
-                if (url.isNullOrBlank() || outDir.isNullOrBlank() || id.isNullOrBlank() || format.isNullOrBlank()) {
-                    result.error("ARGS", "Не хватает аргументов для скачивания", null)
+                if (url.isNullOrBlank() || !isWebUrl(url)) {
+                    result.error("ARGS", "Invalid link (http/https required)", null)
+                    return
+                }
+                if (outDir.isNullOrBlank() || id.isNullOrBlank() || format.isNullOrBlank()) {
+                    result.error("ARGS", "Missing download arguments", null)
                     return
                 }
                 runAsync(result) {
@@ -117,12 +121,20 @@ class YtDlpBridge(
         }
     }
 
+    /// Ссылка уходит в yt-dlp аргументом командной строки: всё, что не http(s)://, —
+    /// в том числе строка, начинающаяся с «-» (опция yt-dlp, например --exec), — отклоняем.
+    private fun isWebUrl(url: String): Boolean {
+        val u = url.trim()
+        return (u.startsWith("http://") || u.startsWith("https://")) && u.length <= 4096 &&
+            !u.any { it.isISOControl() || it.isWhitespace() }
+    }
+
     private fun currentVersion(): String = try {
         val request = YoutubeDLRequest(emptyList<String>())
         request.addOption("--version")
         YoutubeDL.getInstance().execute(request).out.trim()
     } catch (e: Throwable) {
-        "не запускается (${e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName})"
+        "won't start (${e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName})"
     }
 
     /**
@@ -136,16 +148,16 @@ class YtDlpBridge(
         val before = currentVersion()
         var detail: String
         try {
-            detail = "библиотека: " + callLibraryUpdate()
+            detail = "library: " + callLibraryUpdate()
         } catch (e: Throwable) {
-            detail = "библиотека не обновила (" + describe(e).lineSequence().first() + ")"
+            detail = "library didn't update (" + describe(e).lineSequence().first() + ")"
             try {
                 val request = YoutubeDLRequest(emptyList<String>())
                 request.addOption("-U")
                 val out = YoutubeDL.getInstance().execute(request).out.trim()
                 detail += "; yt-dlp -U: " + out.lineSequence().lastOrNull().orEmpty()
             } catch (e2: Throwable) {
-                detail += "; yt-dlp -U тоже не вышло (" + describe(e2).lineSequence().first() + ")"
+                detail += "; yt-dlp -U failed too (" + describe(e2).lineSequence().first() + ")"
             }
         }
         return mapOf("before" to before, "after" to currentVersion(), "detail" to detail)
@@ -156,15 +168,15 @@ class YtDlpBridge(
         val method = yt.javaClass.methods
             .filter { it.name == "updateYoutubeDL" }
             .minByOrNull { it.parameterTypes.size }
-            ?: throw NoSuchMethodException("в библиотеке нет updateYoutubeDL")
+            ?: throw NoSuchMethodException("the library has no updateYoutubeDL")
         val args: Array<Any?> = when (method.parameterTypes.size) {
             1 -> arrayOf(context)
             2 -> arrayOf(context, defaultUpdateChannel(method.parameterTypes[1]))
-            else -> throw IllegalStateException("неожиданная сигнатура updateYoutubeDL: ${method.parameterTypes.size} арг.")
+            else -> throw IllegalStateException("unexpected updateYoutubeDL signature: ${method.parameterTypes.size} args")
         }
         try {
             val target = if (Modifier.isStatic(method.modifiers)) null else yt
-            return method.invoke(target, *args)?.toString() ?: "готово"
+            return method.invoke(target, *args)?.toString() ?: "done"
         } catch (e: InvocationTargetException) {
             throw e.targetException ?: e
         }
@@ -195,7 +207,7 @@ class YtDlpBridge(
             type.enumConstants?.firstOrNull { it.toString().contains("STABLE", ignoreCase = true) }
                 ?.let { return it }
         }
-        throw IllegalStateException("не удалось выбрать канал обновления (${type.name})")
+        throw IllegalStateException("couldn't choose the update channel (${type.name})")
     }
 
     private fun ensureInit() {
@@ -250,7 +262,7 @@ class YtDlpBridge(
         val path = pickResult(outDir, id)
         if (path == null) {
             removeLeftovers(outDir, id)
-            throw IllegalStateException("yt-dlp завершился, но итоговый файл не найден")
+            throw IllegalStateException("yt-dlp finished but the output file was not found")
         }
         return path
     }

@@ -33,8 +33,9 @@ flutter build apk --release
 APK: `build\app\outputs\flutter-apk\app-release.apk`. Установка: `flutter install` или
 `adb install build\app\outputs\flutter-apk\app-release.apk`.
 
-Подпись берётся из `android/keystore/videovault.keystore` (лежит в репозитории намеренно, чтобы сборки
-ставились поверх друг друга).
+Ключ подписи в репозитории не хранится: CI берёт его из секретов GitHub, локально — из
+`android/key.properties`. Без ключа `flutter build apk --release` подписывает APK debug-ключом, и он не
+обновит установленное приложение. Подробности — `SECURITY.md`.
 
 ## Обновление из приложения
 

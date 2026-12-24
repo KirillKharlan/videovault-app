@@ -1,35 +1,46 @@
+import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'translations.dart';
 
-/// Язык интерфейса: 'ru' (по умолчанию), 'en', 'uk'.
+/// Язык интерфейса: 'en' или 'uk'. Если выбор не сохранён (первый запуск, а также у тех, кто
+/// раньше выбрал убранный русский), берётся язык системы: украинский — если система на
+/// украинском, иначе английский.
 ///
 /// Как это устроено: в коде каждая видимая строка записана как `tr('исходный
 /// текст')` (или `trf('шаблон {0}', [значение])` для строк со вставками), а в
-/// `translations.dart` для этого ключа лежат три варианта [ru, en, uk]. Строки,
-/// которых в словаре нет, показываются как есть — приложение не ломается, если
-/// перевод забыли добавить. Пользовательские данные (названия видео, альбомов)
-/// через `tr` не проходят и никогда не переводятся.
+/// `translations.dart` для этого ключа лежат три значения [исходный текст, English,
+/// українська]. Первое значение (русское) — это сам ключ: на экране оно больше не
+/// показывается, а нужно только как ключ поиска. Строки, которых в словаре нет, показываются
+/// как есть (то есть по-русски) — поэтому для каждой новой строки обязательно добавляйте en и uk.
+/// Пользовательские данные (названия видео, альбомов) через `tr` не проходят и никогда не
+/// переводятся.
 class I18n {
   I18n._();
 
   static const Map<String, String> languages = {
-    'ru': 'Русский',
     'en': 'English',
     'uk': 'Українська',
   };
 
-  static String _lang = 'ru';
+  static String _lang = 'en';
   static const String _prefsKey = 'language';
 
   static String get lang => _lang;
-  static int get _index => _lang == 'en' ? 1 : (_lang == 'uk' ? 2 : 0);
+  // Колонки словаря: 0 — исходный текст (не показывается), 1 — English, 2 — українська.
+  static int get _index => _lang == 'uk' ? 2 : 1;
 
-  /// Читает сохранённый язык (вызывать до runApp).
+  static String _systemLanguage() {
+    final code = PlatformDispatcher.instance.locale.languageCode;
+    return code == 'uk' ? 'uk' : 'en';
+  }
+
+  /// Читает сохранённый язык (вызывать до runApp). Нет сохранённого или он больше не
+  /// поддерживается ('ru') — берём язык системы.
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_prefsKey);
-    if (saved != null && languages.containsKey(saved)) _lang = saved;
+    _lang = (saved != null && languages.containsKey(saved)) ? saved : _systemLanguage();
   }
 
   /// Меняет язык, сохраняет выбор и перерисовывает уже открытые экраны.

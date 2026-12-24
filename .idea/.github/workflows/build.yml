@@ -1,0 +1,100 @@
+name: Build Flutter APK
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+# contents: write — чтобы публиковать релиз с APK (из него приложение
+# скачивает обновления прямо у себя в настройках).
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      # Ключ подписи — только из секретов репозитория (Settings → Secrets and variables → Actions):
+      # VV_KEYSTORE_BASE64, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD. См. SECURITY.md.
+      # Без них релиз НЕ собирается: APK с другой подписью не установится поверх приложения.
+      - name: Prepare signing key
+        env:
+          VV_KEYSTORE_BASE64: ${{ secrets.VV_KEYSTORE_BASE64 }}
+          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
+          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
+          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
+        run: |
+          if [ -z "$VV_KEYSTORE_BASE64" ] || [ -z "$VV_KEYSTORE_PASSWORD" ] || [ -z "$VV_KEY_ALIAS" ] || [ -z "$VV_KEY_PASSWORD" ]; then
+            echo "::error::Не заданы секреты подписи (VV_KEYSTORE_BASE64, VV_KEYSTORE_PASSWORD, VV_KEY_ALIAS, VV_KEY_PASSWORD) — релиз не собираю. См. SECURITY.md."
+            exit 1
+          fi
+          echo "$VV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "VV_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "Подпись: ключ из секретов GitHub"
+
+      - name: Clean (сбрасывает возможный битый/неполный кэш пакетов с
+              прошлого неудачного билда)
+        run: flutter clean
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        env:
+          VV_KEYSTORE_PASSWORD: ${{ secrets.VV_KEYSTORE_PASSWORD }}
+          VV_KEY_ALIAS: ${{ secrets.VV_KEY_ALIAS }}
+          VV_KEY_PASSWORD: ${{ secrets.VV_KEY_PASSWORD }}
+        # --build-number растёт с каждым запуском (номер CI-рана) — иначе
+        # versionCode всегда одинаковый и Android не предлагает обновление.
+        # UPDATE_REPO и BUILD_NUMBER «вшиваются» в приложение: по ним оно
+        # знает, где искать новые сборки и какая сейчас установлена.
+        run: >
+          flutter build apk --release
+          --build-number=${{ github.run_number }}
+          --dart-define=UPDATE_REPO=${{ github.repository }}
+          --dart-define=BUILD_NUMBER=${{ github.run_number }}
+
+      - name: Upload APK as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoVault-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      # Релиз с APK: приложение читает «последний релиз» через GitHub API и
+      # качает файл без авторизации (работает для ПУБЛИЧНОГО репозитория).
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_number }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "VideoVault-$RUN.apk"
+          sha256sum "VideoVault-$RUN.apk" > "VideoVault-$RUN.apk.sha256"
+          # повторный запуск того же рана (Re-run) не должен падать на уже существующем релизе
+          gh release delete "build-$RUN" --repo "$REPO" --cleanup-tag --yes || true
+          gh release create "build-$RUN" "VideoVault-$RUN.apk" "VideoVault-$RUN.apk.sha256" \
+            --repo "$REPO" \
+            --target "${{ github.sha }}" \
+            --title "Сборка #$RUN" \
+            --notes "${NOTES:-Сборка #$RUN}" \
+            --latest
+          # храним только 5 последних релизов сборок
+          gh release list --repo "$REPO" --limit 100 --json tagName \
+            --jq '[.[] | select(.tagName | startswith("build-"))] | .[5:] | .[].tagName' \
+            | xargs -r -n1 gh release delete --repo "$REPO" --cleanup-tag --yes

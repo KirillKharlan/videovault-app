@@ -26,7 +26,7 @@ class AppUpdater(private val activity: Activity) : MethodChannel.MethodCallHandl
             "install" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrBlank()) {
-                    result.error("ARGS", "Не указан путь к APK", null)
+                    result.error("ARGS", "APK path is missing", null)
                     return
                 }
                 try {

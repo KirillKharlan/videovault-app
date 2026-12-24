@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_channel_name">Відтворення відео</string>
+    <string name="playback_channel_description">Сповіщення про фонове відтворення звуку</string>
+    <string name="downloads_channel_name">Завантаження</string>
+    <string name="downloads_channel_description">Прогрес завантаження відео</string>
+</resources>

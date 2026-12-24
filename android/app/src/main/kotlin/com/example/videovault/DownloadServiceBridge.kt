@@ -37,7 +37,7 @@ class DownloadServiceBridge(
                         .putExtra(DownloadForegroundService.EXTRA_TITLE, call.argument<String>("title") ?: "VideoVault")
                         .putExtra(DownloadForegroundService.EXTRA_TEXT, call.argument<String>("text") ?: "")
                         .putExtra(DownloadForegroundService.EXTRA_PERCENT, call.argument<Int>("percent") ?: -1)
-                        .putExtra(DownloadForegroundService.EXTRA_CANCEL_LABEL, call.argument<String>("cancelLabel") ?: "Отменить")
+                        .putExtra(DownloadForegroundService.EXTRA_CANCEL_LABEL, call.argument<String>("cancelLabel") ?: "Cancel")
                     ContextCompat.startForegroundService(context, intent)
                     result.success(true)
                 } catch (e: Throwable) {
