@@ -1,15 +1,15 @@
 # 🗺️ КАРТА ПРОЕКТА — videovault-app (Flutter)
 
 > Быстрая ориентация без перечитывания всех файлов. Обновляй при структурных
-> изменениях. Последняя сверка с кодом: ноябрь 2026. Контекст и договорённости
+> изменениях. Последняя сверка с кодом: декабрь 2026. Контекст и договорённости
 > с владельцем — в `claude/claude.md`.
 
 ## Что это
 
 Android-приложение: скачивает видео по ссылке (YouTube, TikTok, Instagram и др.) через
-свой бэкенд (`videovault-backend`, Render) и хранит их в локальной библиотеке с альбомами,
+встроенный в приложение yt-dlp и хранит их в локальной библиотеке с альбомами,
 плеером (повтор диапазонов, пропуски, фоновый звук, PiP) и экспортом (галерея, MP3, обрезка).
-Всё, что относится к библиотеке, хранится **на телефоне**; бэкенд истории не держит.
+Всё хранится **на телефоне**, сервер не используется.
 
 ## Структура (только код)
 
@@ -26,8 +26,8 @@ videovault-app/
 │   │                                AppDatabase (синглтон), DBChangeNotifier, normalizeForSearch
 │   ├── services/
 │   │   ├── download_manager.dart  ← ОЧЕРЕДЬ загрузок (DownloadJob, по одной за раз), живёт вне экранов
-│   │   ├── download_service.dart  ← одна загрузка: /api/download → опрос /api/progress →
-│   │   │                            файл с /api/file → миниатюра → запись в БД; уведомления, ретраи
+│   │   ├── download_service.dart  ← одна загрузка: yt-dlp на телефоне →
+│   │   │                            файл → миниатюра → запись в БД; уведомления, ретраи
 │   │   ├── playback_manager.dart  ← синглтон плеера (ChangeNotifier), см. ниже
 │   │   ├── local_ytdlp_service.dart ← yt-dlp НА ТЕЛЕФОНЕ: канал `com.videovault/ytdlp` (init, version, info, download, cancel),
 │   │   │                            разбор JSON в VideoInfo, селекторы формата как на сервере
@@ -271,7 +271,7 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 `flutter_local_notifications`, `wakelock_plus`, `image_picker`, `flutter_video_thumbnail_plus`,
 `gal`, `ffmpeg_kit_flutter_new_audio`.
 
-Объявлены, но **в `lib/` не импортируются**: `permission_handler`, `timeago`, `intl`, `share_handler`
+Объявлены, но **в `lib/` не импортируются**: нет (`timeago` и `intl` удалены из `pubspec.yaml`)
 (и закомментированный дубль `receive_sharing_intent`). Можно удалить при очередной чистке зависимостей,
 после проверки сборки.
 
@@ -283,12 +283,10 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 
 ## Что смотреть при новой ошибке
 
-1. Текст похож на серверный (bot / format / unsupported / cookies) → смотри бэкенд (`PROJECT_MAP_BACKEND.md`).
-2. «Задача не найдена» → сервер перезапустился посреди задачи; смотри опрос в `download_service.dart`
-   и `reconcile_stale_tasks` в бэкенде.
-3. UI не обновляется → подписка на `DBChangeNotifier` и `setState` в экране.
-4. Ошибка сборки → `build.yml`, `pubspec.yaml` (версии пакетов), лог GitHub Actions.
-5. Видео без длительности/качеств (Shorts) → обычно баг бэкенда, не Flutter.
+1. Ошибка скачивания (bot / format / unsupported / cookies) → `local_ytdlp_service.dart`, `YtDlpBridge.kt`; в Настройках «Обновить yt-dlp».
+2. UI не обновляется → подписка на `DBChangeNotifier` и `setState` в экране.
+3. Ошибка сборки → `build.yml`, `pubspec.yaml` (версии пакетов), лог GitHub Actions.
+4. Видео без длительности/качеств (Shorts) → разбор ответа yt-dlp в `local_ytdlp_service.dart`.
 
 ## Известные ограничения
 
