@@ -26,7 +26,19 @@ class GalleryImportService {
 
     final safeName = '${_sanitize(title)}_${DateTime.now().millisecondsSinceEpoch}.$ext';
     final destPath = '${videosDir.path}/$safeName';
-    await srcFile.copy(destPath);
+    // image_picker отдаёт копию файла в кэше приложения. Переносим её, а не копируем: иначе
+    // на время импорта видео занимает место дважды (а кэш чистится только системой).
+    // Переносим ТОЛЬКО файл из кэша приложения — чужой исходник трогать нельзя.
+    final cachePath = (await getTemporaryDirectory()).path;
+    if (picked.path.startsWith(cachePath)) {
+      try {
+        await srcFile.rename(destPath);
+      } on FileSystemException {
+        await srcFile.copy(destPath); // другая файловая система — обычное копирование
+      }
+    } else {
+      await srcFile.copy(destPath);
+    }
 
     final fileSize = await File(destPath).length();
 

@@ -17,12 +17,33 @@ class DBChangeNotifier extends ChangeNotifier {
   int _suspended = 0;
   bool _pending = false;
 
+  Timer? _window;
+  bool _trailing = false;
+
   void bump() {
     if (_suspended > 0) {
       _pending = true; // отложено до конца batch()
       return;
     }
+    _emit();
+  }
+
+  /// Первое изменение рассылается сразу (отклик без задержки), а серия изменений подряд
+  /// в течение 120 мс схлопывается в одну дополнительную рассылку в конце окна: каждая
+  /// рассылка заставляет все открытые списки целиком перечитать базу.
+  void _emit() {
+    if (_window != null) {
+      _trailing = true;
+      return;
+    }
     notifyListeners();
+    _window = Timer(const Duration(milliseconds: 120), () {
+      _window = null;
+      if (_trailing) {
+        _trailing = false;
+        _emit();
+      }
+    });
   }
 
   /// Выполняет [body], не рассылая уведомления на каждое изменение, а один раз —
@@ -36,7 +57,7 @@ class DBChangeNotifier extends ChangeNotifier {
       _suspended--;
       if (_suspended == 0 && _pending) {
         _pending = false;
-        notifyListeners();
+        _emit();
       }
     }
   }
@@ -387,7 +408,7 @@ class AppDatabase {
     final path = join(await getDatabasesPath(), 'videovault.db');
     return openDatabase(
       path,
-      version: 10,
+      version: 11,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE albums (
@@ -446,6 +467,7 @@ class AppDatabase {
             end_behavior TEXT DEFAULT 'loop'
           )
         ''');
+        await _createIndexes(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -516,8 +538,28 @@ class AppDatabase {
           // Главы видео (JSON из yt-dlp), см. VideoChapter.
           await db.execute('ALTER TABLE videos ADD COLUMN chapters TEXT');
         }
+        if (oldVersion < 11) {
+          // Внешние ключи в SQLite здесь не включены, поэтому осиротевшие строки (оставшиеся
+          // от старых версий удаления) чистим один раз вручную и добавляем индексы.
+          await db.execute('DELETE FROM video_skips WHERE video_id NOT IN (SELECT id FROM videos)');
+          await db.execute('DELETE FROM repeat_ranges WHERE video_id NOT IN (SELECT id FROM videos)');
+          await db.execute('DELETE FROM album_videos WHERE video_id NOT IN (SELECT id FROM videos) '
+              'OR album_id NOT IN (SELECT id FROM albums)');
+          await db.execute('UPDATE videos SET album_id = NULL '
+              'WHERE album_id IS NOT NULL AND album_id NOT IN (SELECT id FROM albums)');
+          await _createIndexes(db);
+        }
       },
     );
+  }
+
+  /// Индексы по video_id/album_id: без них каждый запрос «диапазоны/пропуски/альбомы этого
+  /// видео» перебирает всю таблицу (а таких запросов на экран библиотеки сотни).
+  static Future<void> _createIndexes(Database db) async {
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_album_videos_video ON album_videos(video_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_repeat_ranges_video ON repeat_ranges(video_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_video_skips_video ON video_skips(video_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_videos_album ON videos(album_id)');
   }
 
   // ── Albums ─────────────────────────────────────────────────────────────
@@ -543,8 +585,12 @@ class AppDatabase {
 
   Future<void> deleteAlbum(int id) async {
     final d = await db;
-    await d.delete('album_videos', where: 'album_id = ?', whereArgs: [id]);
-    await d.delete('albums', where: 'id = ?', whereArgs: [id]);
+    await d.transaction((txn) async {
+      await txn.delete('album_videos', where: 'album_id = ?', whereArgs: [id]);
+      // Внешние ключи не включены, поэтому «ON DELETE SET NULL» сам не сработает.
+      await txn.update('videos', {'album_id': null}, where: 'album_id = ?', whereArgs: [id]);
+      await txn.delete('albums', where: 'id = ?', whereArgs: [id]);
+    });
     DBChangeNotifier.instance.bump();
   }
 
@@ -716,10 +762,13 @@ class AppDatabase {
 
   Future<void> deleteVideo(int id) async {
     final d = await db;
-    await d.delete('album_videos', where: 'video_id = ?', whereArgs: [id]);
-    await d.delete('video_skips', where: 'video_id = ?', whereArgs: [id]);
-    await d.delete('repeat_ranges', where: 'video_id = ?', whereArgs: [id]);
-    await d.delete('videos', where: 'id = ?', whereArgs: [id]);
+    // Одной транзакцией: сбой посередине не оставит «осиротевших» диапазонов и пропусков.
+    await d.transaction((txn) async {
+      await txn.delete('album_videos', where: 'video_id = ?', whereArgs: [id]);
+      await txn.delete('video_skips', where: 'video_id = ?', whereArgs: [id]);
+      await txn.delete('repeat_ranges', where: 'video_id = ?', whereArgs: [id]);
+      await txn.delete('videos', where: 'id = ?', whereArgs: [id]);
+    });
     DBChangeNotifier.instance.bump();
   }
 

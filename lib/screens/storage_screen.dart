@@ -141,8 +141,10 @@ class _StorageScreenState extends State<StorageScreen> {
                               borderRadius: BorderRadius.circular(6),
                               child: SizedBox(
                                 width: 64, height: 40,
-                                child: (thumb != null && File(thumb).existsSync())
-                                    ? Image.file(File(thumb), fit: BoxFit.cover)
+                                child: thumb != null
+                                    ? Image.file(File(thumb), fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1E1E2A),
+                                            child: const Icon(Icons.video_file, color: Colors.white24, size: 20)))
                                     : Container(color: const Color(0xFF1E1E2A),
                                         child: const Icon(Icons.video_file, color: Colors.white24, size: 20)),
                               ),

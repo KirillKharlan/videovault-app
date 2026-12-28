@@ -10,21 +10,52 @@ on:
 permissions:
   contents: write
 
+# Версии действий закреплены хэшем коммита (комментарий — читаемая версия): тег вроде @v4 можно
+# переставить на другой код, хэш — нельзя. Обновляет их Dependabot (.github/dependabot.yml).
 jobs:
-  build:
+  # Проверки кода: модульные тесты и статический анализ. Отдельная задача: красный результат
+  # НЕ останавливает выпуск релиза, но виден в Actions. Хотите блокировать релиз при падении
+  # тестов — добавьте в задачу build строку `needs: check`.
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Unit tests
+        run: flutter test
+
+      # Без падения: в проекте накопились старые замечания анализатора (устаревшие API и т.п.).
+      # Когда список очистится, уберите continue-on-error.
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos
+        continue-on-error: true
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'zulu'
           java-version: '17'
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: 'stable'
           cache: true
@@ -70,7 +101,7 @@ jobs:
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
       - name: Upload APK as Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VideoVault-APK
           path: build/app/outputs/flutter-apk/app-release.apk

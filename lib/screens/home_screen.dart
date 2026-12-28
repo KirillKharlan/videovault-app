@@ -350,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       height: 84,
                       width: 150,
                       child: Stack(fit: StackFit.expand, children: [
-                        if (thumb != null && File(thumb).existsSync())
+                        if (thumb != null)
                           Image.file(File(thumb), fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1E1E2A)))
                         else

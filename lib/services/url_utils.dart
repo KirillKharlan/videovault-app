@@ -36,7 +36,10 @@ String normalizeVideoUrl(String raw) {
   while (path.length > 1 && path.endsWith('/')) {
     path = path.substring(0, path.length - 1);
   }
-  return '$host$path${query.isEmpty ? '' : '?$query'}'.toLowerCase();
+  // Регистр сохраняем: у Instagram/TikTok идентификатор ролика регистрозависим, и если
+  // привести ссылку целиком к нижнему регистру, два РАЗНЫХ ролика считались бы одним
+  // («уже в библиотеке» — и нужное видео не скачалось бы). Хост уже в нижнем регистре.
+  return '$host$path${query.isEmpty ? '' : '?$query'}';
 }
 
 /// Принимаем только обычные веб-ссылки (http/https с адресом сайта). Всё остальное —

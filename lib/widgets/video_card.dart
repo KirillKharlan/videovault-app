@@ -120,7 +120,7 @@ class VideoCard extends StatelessWidget {
 
   Widget _buildThumbnail() {
     final thumb = video.thumbnailPath;
-    if (thumb != null && File(thumb).existsSync()) {
+    if (thumb != null) {
       return Image.file(File(thumb), fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => _placeholder());
     }
