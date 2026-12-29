@@ -4,6 +4,7 @@ import 'package:cross_file/cross_file.dart';
 import '../models/database.dart';
 import '../services/pending_deletes.dart';
 import '../services/video_edit_service.dart';
+import '../screens/wifi_share_screen.dart';
 import 'safe_bottom_sheet.dart';
 import 'video_albums_dialog.dart';
 import '../i18n/i18n.dart';
@@ -57,6 +58,15 @@ Future<void> showVideoActionsSheet(
           await SharePlus.instance.share(
             ShareParams(files: [XFile(video.filePath)], text: video.title),
           );
+        },
+      ),
+      ListTile(
+        leading: const Icon(Icons.wifi_tethering),
+        title: Text(tr('Передача по Wi-Fi')),
+        onTap: () {
+          Navigator.pop(sheetCtx);
+          Navigator.push(context,
+              MaterialPageRoute(builder: (_) => WifiShareScreen(videos: [video])));
         },
       ),
       ListTile(

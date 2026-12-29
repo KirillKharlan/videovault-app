@@ -18,12 +18,15 @@ class PlayerScreen extends StatefulWidget {
   final Video video;
   final List<Video>? playlist;
   final int? initialIndex;
+  /// Альбом, из которого открыто видео (null — общая библиотека).
+  final int? albumId;
 
   const PlayerScreen({
     super.key,
     required this.video,
     this.playlist,
     this.initialIndex,
+    this.albumId,
   });
 
   @override
@@ -61,7 +64,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _startPlayback() async {
-    await _mgr.loadAndPlay(widget.video, playlist: widget.playlist, index: widget.initialIndex);
+    await _mgr.loadAndPlay(widget.video, playlist: widget.playlist, index: widget.initialIndex, albumId: widget.albumId ?? 0);
     await _loadRanges();
   }
 

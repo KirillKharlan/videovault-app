@@ -12,6 +12,7 @@ import '../services/video_delete_service.dart';
 import 'album_video_picker_screen.dart';
 import 'player_screen.dart';
 import '../i18n/i18n.dart';
+import '../widgets/album_mode_sheet.dart';
 
 class AlbumsScreen extends StatefulWidget {
   /// Открыть альбом во вкладке главного экрана (см. main.dart). Если не задан —
@@ -52,9 +53,18 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       body: SafeArea(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Text(tr('Albums'),
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: purple)),
+            padding: const EdgeInsets.fromLTRB(20, 20, 8, 16),
+            child: Row(children: [
+              Expanded(
+                child: Text(tr('Albums'),
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: purple)),
+              ),
+              IconButton(
+                icon: const Icon(Icons.library_music_outlined, color: Colors.white54),
+                tooltip: tr('Режим воспроизведения'),
+                onPressed: _albums.isEmpty ? null : () => showAlbumModeSheet(context, _albums),
+              ),
+            ]),
           ),
           Expanded(child: _albums.isEmpty
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -110,6 +120,12 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         ListTile(leading: const Icon(Icons.edit), title: Text(tr('Изменить')),
             subtitle: Text(tr('Название, иконка и цвет'), style: TextStyle(fontSize: 11)),
             onTap: () { Navigator.pop(context); _editAlbum(album); }),
+        ListTile(leading: const Icon(Icons.library_music_outlined),
+            title: Text(tr('Режим воспроизведения')),
+            onTap: () {
+              Navigator.pop(context);
+              showAlbumModeSheet(this.context, _albums, preselectedId: album.id);
+            }),
         ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
             title: Text(tr('Delete'), style: TextStyle(color: Colors.redAccent)),
             onTap: () async {
@@ -347,6 +363,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
               video: video,
               playlist: _videos,
               initialIndex: i,
+              albumId: widget.album.id,
             )));
         _load();
       },

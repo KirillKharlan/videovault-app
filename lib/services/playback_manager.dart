@@ -166,6 +166,10 @@ class PlaybackManager extends ChangeNotifier {
       activeRange?.end ?? adhocEnd ?? (controller?.value.duration ?? Duration.zero);
   String get endBehavior => activeRange?.endBehavior ?? 'loop';
 
+  /// Альбом, из которого открыли плейлист: от него зависит режим видео/музыка.
+  int _sourceAlbumId = 0;
+  bool get _isMusic => SettingsService.instance.isMusicFor(_sourceAlbumId);
+
   /// [startAt]/[autoPlay]/[force] нужны только при возврате из фонового звука
   /// (см. _returnToVideo): создать видео-плеер заново с места, где остановился звук.
   Future<void> loadAndPlay(Video video, {
@@ -177,8 +181,11 @@ class PlaybackManager extends ChangeNotifier {
     // true — вызов из самого менеджера (автопереход/«следующее»): звук ведёт аудиопоток,
     // новый ролик грузим в него. Открытие ролика пользователем из списка — false.
     bool keepAudioEngine = false,
+    // Откуда открыли: id альбома, 0 — общая библиотека, null — не менять (автопереход).
+    int? albumId,
   }) async {
     if (!force && currentVideo?.id == video.id && controller != null && !hasError) {
+      if (albumId != null) _sourceAlbumId = albumId;
       isMinimized = false;
       // Звук вёл аудиопоток («звук в фоне»), а это видео открыли снова — возвращаем
       // картинку и звук видео-плееру.
@@ -195,6 +202,8 @@ class PlaybackManager extends ChangeNotifier {
     }
 
     await _disposeCurrent();
+    // Только после сохранения позиции прошлого ролика по режиму его альбома.
+    if (albumId != null) _sourceAlbumId = albumId;
     currentVideo = video;
     this.playlist = playlist;
     currentIndex = index ?? 0;
@@ -231,7 +240,7 @@ class PlaybackManager extends ChangeNotifier {
     // В режиме музыки "продолжить с места остановки" вообще не действует —
     // ни сохранение, ни предложение резюме. Диапазон повтора (если задан)
     // при этом по-прежнему применяется, это отдельная фича, её не трогаем.
-    final saved = SettingsService.instance.isMusicMode
+    final saved = _isMusic
         ? Duration.zero
         : Duration(milliseconds: video.lastPositionMs);
     final hasSavedPosition = saved > _resumeThreshold && saved < dur - _resumeThreshold;
@@ -454,7 +463,7 @@ class PlaybackManager extends ChangeNotifier {
   /// слишком часто для записи на диск. Не сохраняем совсем в начале/конце
   /// ролика — нет смысла запоминать "продолжить с 0:02" или с последней секунды.
   void _maybeSavePosition(Duration pos, Duration dur) {
-    if (SettingsService.instance.isMusicMode) return;
+    if (_isMusic) return;
     final video = currentVideo;
     if (video?.id == null) return;
     if (pos <= _resumeThreshold || pos >= dur - _resumeThreshold) return;
@@ -573,7 +582,7 @@ class PlaybackManager extends ChangeNotifier {
       if (audio.playing) {
         audio.pause();
         final video = currentVideo;
-        if (!SettingsService.instance.isMusicMode && video?.id != null) {
+        if (!_isMusic && video?.id != null) {
           _db.updateLastPosition(video!.id!, audio.position.inMilliseconds);
         }
       } else {
@@ -587,7 +596,7 @@ class PlaybackManager extends ChangeNotifier {
     if (controller == null) return;
     if (controller!.value.isPlaying) {
       controller!.pause();
-      if (!SettingsService.instance.isMusicMode) {
+      if (!_isMusic) {
         final video = currentVideo;
         final pos = controller!.value.position;
         if (video?.id != null) _db.updateLastPosition(video!.id!, pos.inMilliseconds);
@@ -768,7 +777,7 @@ class PlaybackManager extends ChangeNotifier {
   Future<void> _disposeCurrent() async {
     final video = currentVideo;
     final ctrl = controller;
-    if (!SettingsService.instance.isMusicMode &&
+    if (!_isMusic &&
         video?.id != null && ctrl != null && ctrl.value.isInitialized) {
       final pos = ctrl.value.position;
       final dur = ctrl.value.duration;
@@ -1106,7 +1115,7 @@ class PlaybackManager extends ChangeNotifier {
       await audio.setFilePath(video.filePath);
       _preparedAudioVideoId = video.id;
       final dur = audio.duration ?? Duration.zero;
-      final saved = SettingsService.instance.isMusicMode
+      final saved = _isMusic
           ? Duration.zero
           : Duration(milliseconds: video.lastPositionMs);
       var start = Duration.zero;

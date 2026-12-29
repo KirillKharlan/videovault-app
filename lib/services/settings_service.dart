@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,6 +17,13 @@ class SettingsService extends ChangeNotifier {
   static const _keySponsorBlock = 'sponsorblock';
   static const _keyHomeSort = 'home_sort';
   static const _keyBgLeavesApp = 'bg_audio_leaves_app';
+  static const _keyAlbumModes = 'album_modes';
+
+  /// Свой режим воспроизведения у альбома (по id); нет записи — общий [mode].
+  final Map<int, PlaybackMode> albumModes = {};
+
+  /// Музыкальный режим для видео, открытого из альбома [albumId] (null — из общей библиотеки).
+  bool isMusicFor(int? albumId) => (albumModes[albumId] ?? mode) == PlaybackMode.music;
 
   PlaybackMode mode = PlaybackMode.video;
   bool _loaded = false;
@@ -51,8 +59,33 @@ class SettingsService extends ChangeNotifier {
     sponsorBlock = prefs.getBool(_keySponsorBlock) ?? true;
     homeSort = prefs.getString(_keyHomeSort) ?? 'newest';
     backgroundLeavesApp = prefs.getBool(_keyBgLeavesApp) ?? false;
+    try {
+      final raw = jsonDecode(prefs.getString(_keyAlbumModes) ?? '{}') as Map<String, dynamic>;
+      for (final e in raw.entries) {
+        final id = int.tryParse(e.key);
+        if (id != null) albumModes[id] = e.value == 'music' ? PlaybackMode.music : PlaybackMode.video;
+      }
+    } catch (_) {
+      // Повреждённое значение — все альбомы следуют общей настройке.
+    }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// [newMode] == null — альбомы снова следуют общей настройке.
+  Future<void> setAlbumModes(List<int> ids, PlaybackMode? newMode) async {
+    for (final id in ids) {
+      if (newMode == null) {
+        albumModes.remove(id);
+      } else {
+        albumModes[id] = newMode;
+      }
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyAlbumModes, jsonEncode({
+      for (final e in albumModes.entries) '${e.key}': e.value == PlaybackMode.music ? 'music' : 'video',
+    }));
   }
 
   Future<void> setDefaultQuality(String? quality) async {
