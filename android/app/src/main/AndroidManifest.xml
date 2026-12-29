@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Сканер QR-кода для приёма видео по Wi-Fi -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- gal (сохранение в галерею) — нужно на Android 9 и старше, на 10+
          запись в MediaStore идёт через scoped storage без этого разрешения -->

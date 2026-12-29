@@ -19,7 +19,12 @@ class SharedFile {
 /// устройства в той же сети. Отдаёт только файлы из [files] по адресу со
 /// случайным токеном; клиентов не из локальной сети не обслуживает.
 class WifiShareServer {
-  WifiShareServer(this.files, {this.browse = false});
+  WifiShareServer(this.files, {this.browse = false, this.album, this.onProgress});
+
+  /// Передаётся целый альбом: имя, значок и цвет; [files] — в порядке альбома.
+  final Map<String, Object?>? album;
+  /// Сколько байт файла [index] уже отдано получателю.
+  final void Function(int index, int sent)? onProgress;
 
   /// true — ничего не выбирали: получатель сам отмечает, что взять.
   final bool browse;
@@ -107,6 +112,7 @@ class WifiShareServer {
       response.headers.contentType = ContentType.json;
       response.write(jsonEncode({
         'browse': browse,
+        'album': album,
         'files': [
           for (final f in files)
             {'name': f.name, 'title': f.title, 'size': f.size,
@@ -133,11 +139,12 @@ class WifiShareServer {
       await response.close();
       return;
     }
-    await _sendFile(request, files[index]);
+    await _sendFile(request, index);
   }
 
   /// Отдаёт файл, поддерживает докачку (Range: bytes=a-b).
-  Future<void> _sendFile(HttpRequest request, SharedFile f) async {
+  Future<void> _sendFile(HttpRequest request, int index) async {
+    final f = files[index];
     final response = request.response;
     final file = File(f.path);
     final length = await file.length();
@@ -165,7 +172,12 @@ class WifiShareServer {
           "attachment; filename*=UTF-8''${Uri.encodeComponent(f.name)}");
     response.contentLength = end - start + 1;
     if (request.method == 'GET') {
-      await response.addStream(file.openRead(start, end + 1));
+      var sent = start;
+      await response.addStream(file.openRead(start, end + 1).map((chunk) {
+        sent += chunk.length;
+        onProgress?.call(index, sent);
+        return chunk;
+      }));
     }
     await response.close();
   }

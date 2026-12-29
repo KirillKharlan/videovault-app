@@ -10,6 +10,7 @@ import '../widgets/selection_bar.dart';
 import '../services/video_delete_service.dart';
 import 'player_screen.dart';
 import 'wifi_share_screen.dart';
+import 'scan_screen.dart';
 import '../i18n/i18n.dart';
 
 /// Сортировка списка видео на главном экране.
@@ -227,6 +228,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: const Icon(Icons.wifi_tethering, color: Colors.white54),
                   tooltip: tr('Передача по Wi-Fi'),
                   onPressed: _shareLibrary,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.qr_code_scanner, color: Colors.white54),
+                  tooltip: tr('Сканировать QR-код'),
+                  onPressed: () => Navigator.push(
+                      context, MaterialPageRoute(builder: (_) => const ScanScreen())),
                 ),
                 PopupMenuButton<HomeSort>(
                   icon: const Icon(Icons.sort, color: Colors.white54),

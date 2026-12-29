@@ -10,9 +10,15 @@ import '../i18n/i18n.dart';
 const _extensions = {'mp4', 'mkv', 'webm', 'mov', '3gp', 'm4a', 'mp3', 'opus', 'ogg', 'aac', 'flac', 'wav'};
 
 /// Адрес отправителя из videovault://receive?u=…; только локальная сеть.
-Uri? parseReceiveLink(String? link) {
-  final u = Uri.tryParse(Uri.tryParse(link ?? '')?.queryParameters['u'] ?? '');
-  if (u == null || u.scheme != 'http' || !u.path.endsWith('/')) return null;
+Uri? parseReceiveLink(String? link) =>
+    parseSenderUrl(Uri.tryParse(link ?? '')?.queryParameters['u']);
+
+/// Адрес из QR-кода (страница или сразу файл) → корень передачи.
+Uri? parseSenderUrl(String? text) {
+  var u = Uri.tryParse(text ?? '');
+  if (u != null && u.scheme == 'videovault') return parseReceiveLink(text);
+  if (u == null || u.scheme != 'http' || u.pathSegments.isEmpty) return null;
+  u = u.resolve('./');
   final host = InternetAddress.tryParse(u.host);
   if (host == null || host.type != InternetAddressType.IPv4) return null;
   final b = host.rawAddress;
@@ -46,6 +52,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   List<_Item>? _items;
   final _selected = <int>{};
+  /// Уже лежат в библиотеке (совпали название и размер) — не качаем.
+  final _have = <int>{};
+  /// id видео в своей библиотеке по «название|размер».
+  final _ids = <String, int>{};
+  Map<String, dynamic>? _album;
+  int? _albumId;
   bool _busy = false;
   int _current = 0, _total = 0, _added = 0;
   double _progress = 0;
@@ -65,11 +77,16 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     super.dispose();
   }
 
-  Future<HttpClientResponse> _get(String path) async {
+  /// [from] > 0 — докачка с этого байта.
+  Future<HttpClientResponse> _get(String path, {int from = 0}) async {
     final request = await _client.getUrl(widget.base.resolve(path));
     request.followRedirects = false;
+    if (from > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-');
     final response = await request.close();
-    if (response.statusCode != HttpStatus.ok) throw HttpException('HTTP ${response.statusCode}');
+    if (response.statusCode != HttpStatus.ok &&
+        response.statusCode != HttpStatus.partialContent) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
     return response;
   }
 
@@ -79,12 +96,21 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       final json = jsonDecode(await utf8.decodeStream(await _get('list'))) as Map<String, dynamic>;
       final list = json['files'] as List;
       final items = [for (var i = 0; i < list.length; i++) _Item(i, list[i] as Map<String, dynamic>)];
+      _album = json['album'] as Map<String, dynamic>?;
+      for (final v in await AppDatabase().getAllVideos()) {
+        if (await File(v.filePath).exists()) _ids['${v.title}|${v.fileSize}'] = v.id!;
+      }
+      _have.addAll(items.where((e) => _ids.containsKey('${e.title}|${e.size}')).map((e) => e.index));
       if (!mounted) return;
       setState(() => _items = items);
       // Отправитель уже выбрал видео — качаем сразу.
       if (json['browse'] != true) {
-        _selected.addAll(items.map((e) => e.index));
-        await _download();
+        _selected.addAll(items.map((e) => e.index).where((i) => !_have.contains(i)));
+        if (_selected.isNotEmpty) await _download();
+        // То, что уже было, тоже должно попасть в альбом.
+        for (final item in items.where((e) => _have.contains(e.index))) {
+          await _addToAlbum(item);
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -106,7 +132,18 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           _current++;
           _progress = 0;
         });
-        await _receive(item);
+        // Обрыв связи: ещё две попытки, каждая продолжает с места остановки.
+        for (var attempt = 1;; attempt++) {
+          try {
+            await _receive(item);
+            break;
+          } catch (_) {
+            if (attempt == 3 || !mounted) rethrow;
+            await Future.delayed(const Duration(seconds: 2));
+          }
+        }
+        _have.add(item.index);
+        await _addToAlbum(item);
         _selected.remove(item.index); // при повторе уже скачанное не качаем
         _added++;
       }
@@ -127,32 +164,42 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final path = '${videos.path}/${safe.isEmpty ? 'video' : safe}_$stamp.$ext';
 
-    final part = File('$path.part');
-    final sink = part.openWrite();
-    var done = 0, shown = 0;
-    try {
-      final response = await _get('${item.index}');
-      await sink.addStream(response.map((chunk) {
+    // Имя части не зависит от времени, чтобы докачать и после повторного сканирования.
+    var hash = 0x811c9dc5;
+    for (final c in item.title.codeUnits) {
+      hash = ((hash ^ c) * 0x01000193) & 0xffffffff;
+    }
+    final part = File('${videos.path}/recv_${item.size}_$hash.$ext.part');
+    var done = await part.exists() ? await part.length() : 0;
+    if (done > item.size) {
+      await part.delete();
+      done = 0;
+    }
+    if (done < item.size) {
+      final response = await _get('${item.index}', from: done);
+      final resumed = response.statusCode == HttpStatus.partialContent;
+      if (!resumed) done = 0;
+      final sink = part.openWrite(mode: resumed ? FileMode.append : FileMode.write);
+      var shown = 0;
+      try {
+        await sink.addStream(response.map((chunk) {
         done += chunk.length;
         final percent = item.size > 0 ? done * 100 ~/ item.size : 0;
         if (percent != shown && mounted) {
           shown = percent;
           setState(() => _progress = percent / 100);
         }
-        return chunk;
-      }));
-      await sink.close();
-      if (done != item.size) throw const HttpException('incomplete');
-      await part.rename(path);
-    } catch (_) {
-      try {
+          return chunk;
+        }));
+      } finally {
+        // Скачанное остаётся в .part для докачки.
         await sink.close();
-      } catch (_) {}
-      if (await part.exists()) await part.delete();
-      rethrow;
+      }
     }
+    if (done != item.size) throw const HttpException('incomplete');
+    await part.rename(path);
 
-    await AppDatabase().insertVideo(Video(
+    _ids['${item.title}|${item.size}'] = await AppDatabase().insertVideo(Video(
       title: item.title,
       filePath: path,
       thumbnailPath: await _thumbnail(item, path, root, stamp),
@@ -160,6 +207,26 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       duration: item.duration,
       fileSize: item.size,
     ));
+  }
+
+  /// Складывает видео в одноимённый альбом (создаёт его при первом видео).
+  Future<void> _addToAlbum(_Item item) async {
+    final album = _album;
+    final videoId = _ids['${item.title}|${item.size}'];
+    if (album == null || videoId == null) return;
+    final db = AppDatabase();
+    if (_albumId == null) {
+      final name = '${album['name']}';
+      final same = (await db.getAlbums()).where((a) => a.name == name);
+      _albumId = same.isNotEmpty
+          ? same.first.id
+          : await db.insertAlbum(Album(
+              name: name,
+              icon: album['icon'] as String?,
+              color: (album['color'] as num?)?.toInt(),
+            ));
+    }
+    await db.addVideoToAlbumAt(_albumId!, videoId, item.index);
   }
 
   /// Обложка отправителя; если её нет — кадр из самого видео (у mp3 не выйдет).
@@ -212,7 +279,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                     final item = items[i];
                     return CheckboxListTile(
                       value: _selected.contains(item.index),
-                      onChanged: _busy
+                      enabled: !_have.contains(item.index),
+                      onChanged: _busy || _have.contains(item.index)
                           ? null
                           : (on) => setState(() {
                                 on == true ? _selected.add(item.index) : _selected.remove(item.index);
@@ -226,7 +294,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                             : const Icon(Icons.movie_outlined),
                       ),
                       title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${(item.size / (1024 * 1024)).toStringAsFixed(1)} MB'),
+                      subtitle: Text('${(item.size / (1024 * 1024)).toStringAsFixed(1)} MB'
+                          '${_have.contains(item.index) ? ' · ${tr('Уже есть')}' : ''}'),
                     );
                   },
                 ),

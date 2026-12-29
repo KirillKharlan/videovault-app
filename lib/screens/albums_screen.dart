@@ -13,6 +13,7 @@ import 'album_video_picker_screen.dart';
 import 'player_screen.dart';
 import '../i18n/i18n.dart';
 import '../widgets/album_mode_sheet.dart';
+import 'wifi_share_screen.dart';
 
 class AlbumsScreen extends StatefulWidget {
   /// Открыть альбом во вкладке главного экрана (см. main.dart). Если не задан —
@@ -125,6 +126,15 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             onTap: () {
               Navigator.pop(context);
               showAlbumModeSheet(this.context, _albums, preselectedId: album.id);
+            }),
+        ListTile(leading: const Icon(Icons.wifi_tethering),
+            title: Text(tr('Передача по Wi-Fi')),
+            onTap: () async {
+              Navigator.pop(context);
+              final videos = await AppDatabase().getVideosByAlbum(album.id!);
+              if (!mounted || videos.isEmpty) return;
+              Navigator.push(this.context, MaterialPageRoute(
+                  builder: (_) => WifiShareScreen(videos: videos, album: album)));
             }),
         ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
             title: Text(tr('Delete'), style: TextStyle(color: Colors.redAccent)),

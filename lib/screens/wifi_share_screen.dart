@@ -8,7 +8,8 @@ import '../i18n/i18n.dart';
 
 /// Передача выбранных видео по Wi-Fi: пока экран открыт, работает сервер.
 class WifiShareScreen extends StatefulWidget {
-  const WifiShareScreen({super.key, required this.videos, this.browse = false});
+  const WifiShareScreen({super.key, required this.videos, this.browse = false, this.album});
+  final Album? album;
   final List<Video> videos;
   /// Получатель сам выбирает из списка (отправитель ничего не отмечал).
   final bool browse;
@@ -23,6 +24,21 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
   int _port = 0;
   List<String> _hosts = [];
   bool _forApp = true;
+  final _sentFiles = <int>{};
+  String _sending = '';
+  int _percent = -1;
+
+  void _onProgress(int index, int sent) {
+    final file = _server?.files[index];
+    if (!mounted || file == null || file.size == 0) return;
+    final percent = sent * 100 ~/ file.size;
+    if (percent == _percent && file.title == _sending) return;
+    setState(() {
+      _sending = file.title;
+      _percent = percent;
+      if (sent >= file.size) _sentFiles.add(index);
+    });
+  }
   String? _error;
 
   @override
@@ -63,7 +79,13 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
             : tr('Нет локальной сети. Подключитесь к Wi-Fi или включите точку доступа.'));
         return;
       }
-      final server = WifiShareServer(files, browse: widget.browse);
+      final album = widget.album;
+      final server = WifiShareServer(
+        files,
+        browse: widget.browse,
+        album: album == null ? null : {'name': album.name, 'icon': album.icon, 'color': album.color},
+        onProgress: _onProgress,
+      );
       final port = await server.start();
       // Экран успели закрыть, пока сервер запускался.
       if (!mounted) {
@@ -118,6 +140,14 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
               QrImageView(data: _urls.first, size: 240, backgroundColor: Colors.white),
               const SizedBox(height: 16),
               for (final u in _urls) SelectableText(u, textAlign: TextAlign.center),
+              if (_percent >= 0) ...[
+                const SizedBox(height: 16),
+                Text('$_sending — $_percent%', maxLines: 2, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(value: _percent / 100),
+                const SizedBox(height: 8),
+                Text(trf('Отправлено видео: {0}', ['${_sentFiles.length}'])),
+              ],
               const SizedBox(height: 16),
               Text(
                 tr('Второе устройство должно быть в той же сети. Не закрывайте этот экран, пока идёт загрузка.'),
