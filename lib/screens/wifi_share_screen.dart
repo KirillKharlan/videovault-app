@@ -8,8 +8,10 @@ import '../i18n/i18n.dart';
 
 /// Передача выбранных видео по Wi-Fi: пока экран открыт, работает сервер.
 class WifiShareScreen extends StatefulWidget {
-  const WifiShareScreen({super.key, required this.videos});
+  const WifiShareScreen({super.key, required this.videos, this.browse = false});
   final List<Video> videos;
+  /// Получатель сам выбирает из списка (отправитель ничего не отмечал).
+  final bool browse;
 
   @override
   State<WifiShareScreen> createState() => _WifiShareScreenState();
@@ -18,6 +20,9 @@ class WifiShareScreen extends StatefulWidget {
 class _WifiShareScreenState extends State<WifiShareScreen> {
   WifiShareServer? _server;
   List<String> _urls = [];
+  int _port = 0;
+  List<String> _hosts = [];
+  bool _forApp = true;
   String? _error;
 
   @override
@@ -40,7 +45,15 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
         final ext = dot < 0 ? '' : base.substring(dot);
         var title = v.title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ').trim();
         if (title.length > 80) title = String.fromCharCodes(title.runes.take(80));
-        files.add(SharedFile(v.filePath, '${title.isEmpty ? 'video' : title}$ext', await file.length()));
+        final thumb = v.thumbnailPath;
+        files.add(SharedFile(
+          v.filePath,
+          '${title.isEmpty ? 'video' : title}$ext',
+          await file.length(),
+          title: v.title,
+          duration: v.duration,
+          thumbPath: thumb != null && await File(thumb).exists() ? thumb : null,
+        ));
       }
       final hosts = await WifiShareServer.localAddresses();
       if (!mounted) return;
@@ -50,7 +63,7 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
             : tr('Нет локальной сети. Подключитесь к Wi-Fi или включите точку доступа.'));
         return;
       }
-      final server = WifiShareServer(files);
+      final server = WifiShareServer(files, browse: widget.browse);
       final port = await server.start();
       // Экран успели закрыть, пока сервер запускался.
       if (!mounted) {
@@ -59,7 +72,9 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
       }
       setState(() {
         _server = server;
-        _urls = [for (final h in hosts) server.url(h, port)];
+        _hosts = hosts;
+        _port = port;
+        _urls = [for (final h in hosts) server.url(h, port, forApp: _forApp)];
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -88,6 +103,18 @@ class _WifiShareScreenState extends State<WifiShareScreen> {
             ] else if (_urls.isEmpty)
               const CircularProgressIndicator()
             else ...[
+              SegmentedButton<bool>(
+                segments: [
+                  const ButtonSegment(value: true, label: Text('VideoVault')),
+                  ButtonSegment(value: false, label: Text(tr('Браузер'))),
+                ],
+                selected: {_forApp},
+                onSelectionChanged: (s) => setState(() {
+                  _forApp = s.first;
+                  _urls = [for (final h in _hosts) _server!.url(h, _port, forApp: _forApp)];
+                }),
+              ),
+              const SizedBox(height: 16),
               QrImageView(data: _urls.first, size: 240, backgroundColor: Colors.white),
               const SizedBox(height: 16),
               for (final u in _urls) SelectableText(u, textAlign: TextAlign.center),

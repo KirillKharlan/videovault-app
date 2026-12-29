@@ -8,14 +8,21 @@ class SharedFile {
   final String path;
   final String name;
   final int size;
-  const SharedFile(this.path, this.name, this.size);
+  final String title;
+  final int duration;
+  final String? thumbPath;
+  const SharedFile(this.path, this.name, this.size,
+      {required this.title, this.duration = 0, this.thumbPath});
 }
 
 /// Маленький HTTP-сервер для передачи выбранных видео в браузер другого
 /// устройства в той же сети. Отдаёт только файлы из [files] по адресу со
 /// случайным токеном; клиентов не из локальной сети не обслуживает.
 class WifiShareServer {
-  WifiShareServer(this.files);
+  WifiShareServer(this.files, {this.browse = false});
+
+  /// true — ничего не выбирали: получатель сам отмечает, что взять.
+  final bool browse;
 
   final List<SharedFile> files;
   HttpServer? _server;
@@ -73,9 +80,10 @@ class WifiShareServer {
     _server = null;
   }
 
-  /// Ссылка для QR-кода: один файл — сразу на скачивание, несколько — страница.
-  String url(String host, int port) =>
-      'http://$host:$port/$_token/${files.length == 1 ? '0' : ''}';
+  /// Ссылка для QR-кода. Для приложения — всегда страница с кнопкой «Открыть в
+  /// VideoVault»; для браузера один выбранный файл скачивается сразу.
+  String url(String host, int port, {bool forApp = true}) =>
+      'http://$host:$port/$_token/${!forApp && !browse && files.length == 1 ? '0' : ''}';
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
@@ -90,7 +98,32 @@ class WifiShareServer {
     final part = seg.length > 1 ? seg[1] : '';
     if (part.isEmpty) {
       response.headers.contentType = ContentType.html;
-      response.write(_page());
+      response.write(_page(request.requestedUri.replace(path: '/$_token/', query: '').toString()
+          .replaceAll('?', '')));
+      await response.close();
+      return;
+    }
+    if (part == 'list') {
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode({
+        'browse': browse,
+        'files': [
+          for (final f in files)
+            {'name': f.name, 'title': f.title, 'size': f.size,
+             'duration': f.duration, 'thumb': f.thumbPath != null}
+        ],
+      }));
+      await response.close();
+      return;
+    }
+    if (part == 't') {
+      final i = seg.length > 2 ? int.tryParse(seg[2]) : null;
+      final path = i != null && i >= 0 && i < files.length ? files[i].thumbPath : null;
+      if (path == null) {
+        response.statusCode = HttpStatus.notFound;
+      } else {
+        await response.addStream(File(path).openRead());
+      }
       await response.close();
       return;
     }
@@ -137,7 +170,7 @@ class WifiShareServer {
     await response.close();
   }
 
-  String _page() {
+  String _page(String base) {
     const esc = HtmlEscape();
     final items = StringBuffer();
     for (var i = 0; i < files.length; i++) {
@@ -152,8 +185,9 @@ class WifiShareServer {
 a{color:#b9a3ff}li{margin:14px 0;word-break:break-word}
 button{font-size:18px;padding:14px;width:100%;border:0;border-radius:10px;background:#7c4dff;color:#fff}</style>
 </head><body><h2>VideoVault</h2>
-<button id="all">${esc.convert(tr('Скачать все'))}</button><ul>$items</ul>
-<script>document.getElementById('all').onclick=function(){
+<p><a href="videovault://receive?u=${Uri.encodeQueryComponent(base)}"><button>${esc.convert(tr('Открыть в VideoVault'))}</button></a></p>
+${browse ? '' : '<button id="all">${esc.convert(tr('Скачать все'))}</button>'}<ul>$items</ul>
+<script>var b=document.getElementById('all');if(b)b.onclick=function(){
 document.querySelectorAll('a.f').forEach(function(a,i){setTimeout(function(){a.click()},i*1500)})}</script>
 </body></html>''';
   }

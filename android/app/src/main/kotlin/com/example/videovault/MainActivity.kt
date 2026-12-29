@@ -69,6 +69,22 @@ class MainActivity : FlutterActivity() {
     private var currentLabels: ArrayList<String>? = null // подписи уведомления на языке интерфейса
 
     private var receiverRegistered = false
+    private var linkChannel: MethodChannel? = null
+    private var pendingLink: String? = null
+
+    private fun keepLink(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        if (data.scheme != "videovault") return false
+        pendingLink = data.toString()
+        intent.data = null // чтобы не принять ту же ссылку повторно
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        val isLink = keepLink(intent)
+        super.onNewIntent(intent)
+        if (isLink) linkChannel?.invokeMethod("link", null)
+    }
     private val actionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -92,6 +108,15 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        keepLink(intent)
+        linkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.videovault/link")
+        linkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "take") {
+                result.success(pendingLink)
+                pendingLink = null
+            } else result.notImplemented()
+        }
 
         // yt-dlp на телефоне (экспериментально): отдельный канал, см. YtDlpBridge.kt
         val ytdlpChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.videovault/ytdlp")

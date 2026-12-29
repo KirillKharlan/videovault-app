@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'app_navigator.dart';
 import 'screens/home_screen.dart';
+import 'screens/receive_screen.dart';
 import 'models/album_style.dart';
 import 'models/database.dart';
 import 'screens/albums_screen.dart';
@@ -136,6 +137,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _listenForSharedUrls();
+    _listenForReceiveLinks();
     _checkForUpdateOnStart();
     _updateYtDlpInBackground();
     DBChangeNotifier.instance.addListener(_refreshOpenAlbum);
@@ -225,6 +227,22 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   // Принимаем ссылки из YouTube/TikTok/Instagram через "Поделиться"
+  /// Ссылка videovault://receive со страницы передачи по Wi-Fi.
+  void _listenForReceiveLinks() {
+    const channel = MethodChannel('com.videovault/link');
+    Future<void> take() async {
+      final link = await channel.invokeMethod<String>('take');
+      final base = parseReceiveLink(link);
+      if (base == null || !mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReceiveScreen(base: base)));
+    }
+
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'link') await take();
+    });
+    take();
+  }
+
   void _listenForSharedUrls() {
     ReceiveSharingIntent.instance.getMediaStream().listen((values) {
       final url = values.firstOrNull?.path;

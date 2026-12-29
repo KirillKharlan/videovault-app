@@ -64,6 +64,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => WifiShareScreen(videos: videos)));
   }
 
+  /// Без выбора: получатель видит всю библиотеку и отмечает нужное сам.
+  Future<void> _shareLibrary() async {
+    final videos = await AppDatabase().getAllVideos();
+    if (!mounted || videos.isEmpty) return;
+    Navigator.push(context,
+        MaterialPageRoute(builder: (_) => WifiShareScreen(videos: videos, browse: true)));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -215,6 +223,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         fontWeight: FontWeight.bold,
                         color: Theme.of(context).colorScheme.primary)),
                 const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.wifi_tethering, color: Colors.white54),
+                  tooltip: tr('Передача по Wi-Fi'),
+                  onPressed: _shareLibrary,
+                ),
                 PopupMenuButton<HomeSort>(
                   icon: const Icon(Icons.sort, color: Colors.white54),
                   tooltip: tr('Сортировка'),
