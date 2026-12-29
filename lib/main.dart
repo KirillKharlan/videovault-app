@@ -76,9 +76,9 @@ class VideoVaultApp extends StatelessWidget {
         }),
         labelTextStyle: MaterialStateProperty.resolveWith((states) {
           if (states.contains(MaterialState.selected)) {
-            return const TextStyle(color: purple, fontSize: 12);
+            return const TextStyle(color: purple, fontSize: 9);
           }
-          return const TextStyle(color: Color(0xFF555577), fontSize: 12);
+          return const TextStyle(color: Color(0xFF555577), fontSize: 9);
         }),
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(

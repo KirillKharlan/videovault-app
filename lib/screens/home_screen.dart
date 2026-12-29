@@ -9,6 +9,7 @@ import '../widgets/video_actions_sheet.dart';
 import '../widgets/selection_bar.dart';
 import '../services/video_delete_service.dart';
 import 'player_screen.dart';
+import 'wifi_share_screen.dart';
 import '../i18n/i18n.dart';
 
 /// Сортировка списка видео на главном экране.
@@ -53,6 +54,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (toDelete.isEmpty) return;
     _exitSelection();
     PendingDeletes.schedule(context, toDelete, onChanged: _load);
+  }
+
+  /// Передать выбранные на другое устройство через браузер.
+  void _shareOverWifi() {
+    final videos = _videos.where((v) => _selected.contains(v.id)).toList();
+    if (videos.isEmpty) return;
+    _exitSelection();
+    Navigator.push(context, MaterialPageRoute(builder: (_) => WifiShareScreen(videos: videos)));
   }
 
   @override
@@ -184,6 +193,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   _selected..clear()..addAll(_videos.map((v) => v.id!));
                 }),
                 actions: [
+                  IconButton(
+                    icon: const Icon(Icons.wifi_tethering),
+                    tooltip: tr('Передача по Wi-Fi'),
+                    onPressed: _selected.isEmpty ? null : _shareOverWifi,
+                  ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
                     tooltip: tr('Удалить выбранные'),

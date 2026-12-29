@@ -60,6 +60,9 @@ dependencies:
   # под аудио (включает lame — кодек для mp3).
   ffmpeg_kit_flutter_new_audio: ^2.0.0
 
+  # QR-код на экране передачи по Wi-Fi
+  qr_flutter: ^4.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

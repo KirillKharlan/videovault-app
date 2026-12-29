@@ -292,8 +292,11 @@ FOREGROUND_SERVICE(+MEDIA_PLAYBACK), WAKE_LOCK. **Не добавлять `file_
 
 - Список видео грузится целиком (без пагинации): для сотен записей нормально, для десятков тысяч нужен LIMIT/OFFSET.
 - Превью для скачанных видео берётся с сервера YouTube; `flutter_video_thumbnail_plus` — только для импорта из галереи.
-- Не реализовано: скачивание плейлиста, субтитры, вкладка-ярлык последнего альбома
-  (в этой базе нет `album_shortcut_service.dart`).
+- Не реализовано: субтитры.
 
 ## Встроенный YouTube (`screens/youtube_browser_screen.dart`)
 Браузер на `webview_flutter` + шторка выбора альбома/качества → `DownloadManager.enqueue`. Чистая ссылка — `canonicalYoutubeVideoUrl` (`url_utils.dart`). Подробности — `claude/claude.md`.
+
+## Передача по Wi-Fi
+
+`services/wifi_share_server.dart` (HTTP-сервер, токен в адресе, только локальная сеть, Range) и `screens/wifi_share_screen.dart` (QR-код). Вход — режим выбора на главном экране. Не проверено сборкой.
