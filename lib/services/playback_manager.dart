@@ -749,8 +749,10 @@ class PlaybackManager extends ChangeNotifier {
     // из приложения и гонялась с остановкой видео-плеера системой — отсюда слышимая пауза.
     // Теперь при сворачивании со звуком уже не происходит ничего.
     // Аудиопоток сперва запускается «тенью» (без звука), затем только включается громкость.
+    // Дожидаемся конца передачи: вызывающий экран закрывается уже после неё.
+    await _startShadow();
     _captureLeaveState();
-    _startShadow().then((_) => _switchToAudioEngine());
+    await _switchToAudioEngine();
   }
 
   Future<void> disableBackgroundAudio() async {
@@ -970,6 +972,11 @@ class PlaybackManager extends ChangeNotifier {
         _switchToAudioEngine();
         break;
       case AppLifecycleState.resumed:
+        if (returnOnResume) {
+          returnOnResume = false;
+          _returnToVideo();
+          break;
+        }
         // Звук остаётся у аудиопотока и после возврата в приложение (видео сейчас не
         // на экране). К видео он вернётся, когда пользователь снова откроет плеер
         // (loadAndPlay) или включится PiP (_onPipChanged).
@@ -1020,9 +1027,14 @@ class PlaybackManager extends ChangeNotifier {
           if (!audio.playing) audio.play();
           await _waitAudioRunning(audio);
           vp = (await ctrl.position) ?? ctrl.value.position;
-          if ((audio.position - vp).abs() > const Duration(milliseconds: 120)) {
-            await audio.seek(vp + const Duration(milliseconds: 80));
+          // Подгоняем, пока звук ещё выключен. Второй заход учитывает, насколько
+          // первый всё-таки отстал (время на перемотку у телефонов разное).
+          var lead = const Duration(milliseconds: 80);
+          for (var i = 0; i < 2 && (audio.position - vp).abs() > const Duration(milliseconds: 60); i++) {
+            await audio.seek(vp + lead);
             await _waitAudioRunning(audio);
+            vp = (await ctrl.position) ?? ctrl.value.position;
+            lead += vp - audio.position;
           }
         } else {
           if (audio.playing) await audio.pause();
@@ -1034,7 +1046,7 @@ class PlaybackManager extends ChangeNotifier {
         _audioPosSub = audio.positionStream.listen(_onAudioTick);
         _audioStateSub = audio.playerStateStream.listen((_) => _onAudioTick(audio.position));
         await audio.setVolume(volume); // звук пошёл — сначала аудиопоток, потом глушим видео
-        if (playing) await Future.delayed(const Duration(milliseconds: 80)); // короткое перекрытие
+        if (playing) await Future.delayed(const Duration(milliseconds: 30)); // короткое перекрытие
         await ctrl.setVolume(0);
         await ctrl.pause();
         if (playing) await _setAudioSessionActive(true);
@@ -1154,7 +1166,15 @@ class PlaybackManager extends ChangeNotifier {
   }
 
   /// Вернулись в приложение: звук передаём обратно видео-плееру с того же места.
-  Future<void> _returnToVideo() async {
+  /// Приложение свернули кнопкой «звук в фоне», не закрывая плеер: при возврате
+  /// сразу возвращаем картинку.
+  bool returnOnResume = false;
+
+  Future<void>? _returnFuture;
+  Future<void> _returnToVideo() =>
+      _returnFuture ??= _doReturnToVideo().whenComplete(() => _returnFuture = null);
+
+  Future<void> _doReturnToVideo() async {
     // Вернулись, пока звук ещё передавался аудиоплееру — дожидаемся конца передачи,
     // иначе она завершилась бы уже после возврата и оставила приложение немым.
     for (var i = 0; i < 40 && _audioSwitching; i++) {
@@ -1167,18 +1187,38 @@ class PlaybackManager extends ChangeNotifier {
     final playing = (audio?.playing ?? false) &&
         audio?.processingState != ProcessingState.completed;
     final keepBackgroundAudio = isBackgroundAudio;
-    await _stopAudioEngine(keepPrepared: true);
-    if (video == null) return;
-
     final ctrl = controller;
-    if (ctrl != null && _videoControllerVideoId == video.id && ctrl.value.isInitialized) {
-      await ctrl.setVolume(volume); // в фоне видео-плеер был заглушен
-      await ctrl.setPlaybackSpeed(audio?.speed ?? 1.0);
-      await ctrl.seekTo(pos);
-      if (playing) {
-        await ctrl.play();
-      } else {
-        await ctrl.pause();
+    if (video != null && ctrl != null && _videoControllerVideoId == video.id && ctrl.value.isInitialized) {
+      _audioSwitching = true; // тики обоих плееров на время передачи не нужны
+      try {
+        // Фокус отдаём заранее, чтобы запуск видео не поставил аудиоплеер на паузу.
+        await _setAudioSessionActive(false);
+        await ctrl.setVolume(0);
+        await ctrl.setPlaybackSpeed(audio?.speed ?? 1.0);
+        await ctrl.seekTo(audio?.position ?? pos);
+        if (playing) {
+          await ctrl.play();
+          // Звук идёт из аудиоплеера, пока видео реально не поехало.
+          final from = (await ctrl.position) ?? pos;
+          final watch = Stopwatch()..start();
+          while (watch.elapsedMilliseconds < 1000) {
+            await Future.delayed(const Duration(milliseconds: 30));
+            final now = await ctrl.position;
+            if (now != null && now - from > const Duration(milliseconds: 60)) break;
+          }
+          final a = audio?.position;
+          final v = await ctrl.position;
+          if (a != null && v != null && (a - v).abs() > const Duration(milliseconds: 150)) {
+            await ctrl.seekTo(a + const Duration(milliseconds: 60));
+            await Future.delayed(const Duration(milliseconds: 100));
+          }
+        } else {
+          await ctrl.pause();
+        }
+        await ctrl.setVolume(volume);
+        await _stopAudioEngine(keepPrepared: true);
+      } finally {
+        _audioSwitching = false;
       }
       notifyListeners();
       // Снова пускаем беззвучный аудиопоток — следующее сворачивание опять без паузы.
@@ -1186,6 +1226,8 @@ class PlaybackManager extends ChangeNotifier {
       return;
     }
     // Ролик сменился, пока играл только звук — видео-плеер создаём заново.
+    await _stopAudioEngine(keepPrepared: true);
+    if (video == null) return;
     await loadAndPlay(video,
         playlist: playlist, index: currentIndex,
         startAt: pos, autoPlay: playing, force: true);

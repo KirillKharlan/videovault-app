@@ -527,15 +527,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _enableBackgroundAudio() async {
-    _minimizing = true;
     await _mgr.enableBackgroundAudio();
     // Настройка «Сворачивать приложение сразу»: после закрытия плеера уходим на рабочий
     // стол. Звук передаём аудиоплееру ДО этого, пока приложение ещё на экране, — так
     // нет провала (системного сигнала «пользователь ушёл» при программном сворачивании нет).
-    final leaveApp = SettingsService.instance.backgroundLeavesApp;
-    if (leaveApp) await _mgr.prepareLeaveApp();
-    if (mounted) Navigator.of(context).pop();
-    if (leaveApp) await PipService.instance.moveToBackground();
+    if (SettingsService.instance.backgroundLeavesApp) {
+      // Плеер не закрываем: при возврате в приложение он откроется на текущем ролике.
+      await _mgr.prepareLeaveApp();
+      _mgr.returnOnResume = true;
+      await PipService.instance.moveToBackground();
+      return;
+    }
+    if (!mounted) return;
+    _minimizing = true;
+    Navigator.of(context).pop();
   }
 
   void _showExportOptions() {
