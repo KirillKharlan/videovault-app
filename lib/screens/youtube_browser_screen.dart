@@ -167,6 +167,12 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          // Крестик закрывает YouTube сразу, не проходя историю страниц.
+          leading: IconButton(
+            tooltip: tr('Закрыть'),
+            icon: const Icon(Icons.close),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
           title: const Text('YouTube'),
           actions: [
             if (_videoUrl != null)

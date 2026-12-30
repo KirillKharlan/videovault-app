@@ -845,6 +845,7 @@ class PlaybackManager extends ChangeNotifier {
   /// системного сигнала «пользователь уходит» в этом случае нет.
   Future<void> prepareLeaveApp() async {
     if (!isBackgroundAudio || _audioActive) return;
+    if (_switchFuture != null) return _switchFuture!; // передача уже идёт — ждём её
     await _startShadow(); // если ещё не успел — дожидаемся, чтобы не было «холодного» старта
     _captureLeaveState();
     await _switchToAudioEngine();
@@ -865,7 +866,7 @@ class PlaybackManager extends ChangeNotifier {
       _doStartShadow().whenComplete(() => _shadowFuture = null);
 
   Future<void> _doStartShadow() async {
-    if (!isBackgroundAudio || _audioActive || _shadowActive) return;
+    if (!isBackgroundAudio || _audioActive || _audioSwitching || _shadowActive) return;
     final ctrl = controller;
     final video = currentVideo;
     if (ctrl == null || video == null || !ctrl.value.isInitialized) return;
@@ -877,7 +878,7 @@ class PlaybackManager extends ChangeNotifier {
         await _preparing;
       }
       // Пока готовились, могло смениться видео или звук уже ушёл в аудиоплеер.
-      if (!isBackgroundAudio || _audioActive || currentVideo?.id != video.id) return;
+      if (!isBackgroundAudio || _audioActive || _audioSwitching || currentVideo?.id != video.id) return;
       await audio.setVolume(0);
       await audio.setSpeed(ctrl.value.playbackSpeed);
       final vp = (await ctrl.position) ?? ctrl.value.position;
@@ -1012,13 +1013,17 @@ class PlaybackManager extends ChangeNotifier {
       if (wasShadow) {
         // БЫСТРЫЙ ПУТЬ: аудиопоток уже идёт синхронно с видео без звука — запускать и
         // перематывать нечего, только включаем громкость и глушим видео.
-        final vp = (await ctrl.position) ?? ctrl.value.position;
+        var vp = (await ctrl.position) ?? ctrl.value.position;
         if (playing) {
-          // Перематываем, только если рассинхрон заметен; пока звука нет, это не слышно.
-          if ((audio.position - vp).abs() > const Duration(milliseconds: 120)) {
-            await audio.seek(vp + const Duration(milliseconds: 40));
-          }
+          // Пока аудиоплеер не заиграл на самом деле, слышно видео: иначе после
+          // play()/seek() получается дырка, пока он заполняет буфер.
           if (!audio.playing) audio.play();
+          await _waitAudioRunning(audio);
+          vp = (await ctrl.position) ?? ctrl.value.position;
+          if ((audio.position - vp).abs() > const Duration(milliseconds: 120)) {
+            await audio.seek(vp + const Duration(milliseconds: 80));
+            await _waitAudioRunning(audio);
+          }
         } else {
           if (audio.playing) await audio.pause();
           await audio.seek(vp);
@@ -1029,6 +1034,7 @@ class PlaybackManager extends ChangeNotifier {
         _audioPosSub = audio.positionStream.listen(_onAudioTick);
         _audioStateSub = audio.playerStateStream.listen((_) => _onAudioTick(audio.position));
         await audio.setVolume(volume); // звук пошёл — сначала аудиопоток, потом глушим видео
+        if (playing) await Future.delayed(const Duration(milliseconds: 80)); // короткое перекрытие
         await ctrl.setVolume(0);
         await ctrl.pause();
         if (playing) await _setAudioSessionActive(true);
@@ -1069,6 +1075,17 @@ class PlaybackManager extends ChangeNotifier {
       _audioSwitching = false;
     }
     notifyListeners();
+  }
+
+  /// Ждёт, пока позиция аудиоплеера реально пойдёт вперёд (не дольше секунды).
+  Future<void> _waitAudioRunning(AudioPlayer audio) async {
+    final from = audio.position;
+    final watch = Stopwatch()..start();
+    while (watch.elapsedMilliseconds < 1000) {
+      await Future.delayed(const Duration(milliseconds: 30));
+      if (audio.processingState == ProcessingState.ready &&
+          audio.position - from > const Duration(milliseconds: 60)) return;
+    }
   }
 
   void _onAudioTick(Duration pos) {
